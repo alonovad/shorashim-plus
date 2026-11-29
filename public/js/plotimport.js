@@ -683,8 +683,24 @@ var PlotImport = (function () {
   }
 
   // ── Creating the plots ──────────────────────────────────────────────
+  // Outlines as construction projects (BuildPlan) instead of plots.
+  function buildAvailable() { return typeof BuildPlan !== 'undefined' && typeof BuildPlan.importFootprints === 'function'; }
+  function commitBuild() {
+    var chosen = S.drafts.filter(function (d) { return d.include; });
+    if (!chosen.length) { toast('⚠️ ' + tt('לא נבחרו צורות', 'ไม่ได้เลือก', 'لم يتم الاختيار')); return; }
+    var items = chosen.map(function (d) {
+      return { name: d.name, ring: draftLL(d).map(function (c) { return { lat: c.lat, lng: c.lng }; }) };
+    });
+    BuildPlan.importFootprints(items, S.btype || 'shed', S.client || '').then(function (r) {
+      if (!r || !r.ok) { toast('❌ ' + tt('יצירת הפרויקטים נכשלה', 'สร้างโครงการไม่สำเร็จ', 'فشل إنشاء المشاريع')); return; }
+      toast('✅ ' + r.ids.length + ' ' + tt('פרויקטי בנייה נוצרו', 'โครงการก่อสร้างถูกสร้าง', 'مشاريع بناء أُنشئت'));
+      close(true);
+      if (r.ids.length === 1 && BuildPlan.openProject) BuildPlan.openProject(r.ids[0]);
+    }, function () { toast('❌ ' + tt('יצירת הפרויקטים נכשלה', 'สร้างโครงการไม่สำเร็จ', 'فشل إنشاء المشاريع')); });
+  }
   function commit() {
     if (!S) return;
+    if (S.dest === 'build' && buildAvailable()) { commitBuild(); return; }
     var farmId = parseInt(S.farmId, 10);
     if (!farmId) { toast('❌ ' + tt('חובה לבחור משק', 'ต้องเลือกฟาร์ม', 'يجب اختيار مزرعة')); return; }
     var chosen = S.drafts.filter(function (d) { return d.include; });
@@ -843,6 +859,29 @@ var PlotImport = (function () {
         if (d.note) h += '<div class="pi-warn">' + esc(d.note) + '</div>';
       });
 
+      var nInc = S.drafts.filter(function (d) { return d.include; }).length;
+      var asBuild = S.dest === 'build' && buildAvailable();
+      if (buildAvailable()) {
+        h += '<div class="pi-row" style="margin-top:10px">' +
+          '<button class="pi-btn' + (asBuild ? '' : ' pri') + '" data-act="dest" data-v="plots" style="flex:1">🌴 ' + tt('חלקות', 'แปลง', 'قطع') + '</button>' +
+          '<button class="pi-btn' + (asBuild ? ' pri' : '') + '" data-act="dest" data-v="build" style="flex:1">🏗 ' + tt('פרויקט בנייה', 'โครงการก่อสร้าง', 'مشروع بناء') + '</button></div>';
+      }
+      if (asBuild) {
+        var bt = S.btype || 'shed';
+        h += '<div class="pi-row">' +
+          '<select data-in="btype" style="flex:1">' +
+          [['shed', tt('סככה / מבנה קל', 'โรงเรือน', 'سقيفة')], ['slab', tt('משטח בטון / רמפה', 'พื้นคอนกรีต', 'سطح خرساني')], ['house', tt('מבנה מגורים', 'บ้าน', 'مبنى سكني')]].map(function (o) {
+            return '<option value="' + o[0] + '"' + (bt === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
+          }).join('') + '</select>' +
+          '<input type="text" data-in="client" style="flex:1" placeholder="' + esc(tt('לקוח (לא חובה)', 'ลูกค้า (ไม่บังคับ)', 'العميل (اختياري)')) + '" value="' + esc(S.client || '') + '"></div>' +
+          '<p class="pi-help">' + tt('כל צורה תהיה פרויקט בנייה, והצורה תהיה טביעת הרגל שלו במפה. צורה מלבנית קובעת גם את הרוחב והאורך של המבנה.',
+            'แต่ละรูปจะเป็นโครงการก่อสร้าง และรูปจะเป็นขอบเขตบนแผนที่ รูปสี่เหลี่ยมจะกำหนดความกว้างและความยาวด้วย',
+            'كل شكل يصبح مشروع بناء، والشكل هو بصمته على الخريطة. الشكل المستطيل يحدد أيضًا عرض المبنى وطوله.') + '</p>';
+        h += '<div class="pi-row"><button class="pi-btn pri big" data-act="commit"' + (nInc ? '' : ' disabled') + '>✅ ' +
+          tt('צור', 'สร้าง', 'أنشئ') + ' ' + nInc + ' ' + tt('פרויקטי בנייה', 'โครงการก่อสร้าง', 'مشاريع بناء') + '</button></div>';
+        el.innerHTML = h;
+        return;
+      }
       var farmsList = (window.MapAccess && MapAccess.listUserFarms) ? MapAccess.listUserFarms() : [];
       if (!S.farmId && farmsList.length === 1) S.farmId = farmsList[0].id;
       var crops = [];
@@ -856,7 +895,6 @@ var PlotImport = (function () {
         crops.map(function (c) {
           return '<option value="' + esc(c) + '"' + (S.crop === c ? ' selected' : '') + '>' + esc(c) + '</option>';
         }).join('') + '</select></div>';
-      var nInc = S.drafts.filter(function (d) { return d.include; }).length;
       h += '<div class="pi-row"><button class="pi-btn pri big" data-act="commit"' + (nInc ? '' : ' disabled') + '>✅ ' +
         tt('צור', 'สร้าง', 'أنشئ') + ' ' + nInc + ' ' + tt('חלקות', 'แปลง', 'قطع') + '</button></div>';
     }
@@ -902,6 +940,7 @@ var PlotImport = (function () {
       else if (S.editIdx != null && S.editIdx > i) S.editIdx--;
       drawDrafts();
     }
+    else if (act === 'dest') { S.dest = b.getAttribute('data-v') === 'build' ? 'build' : 'plots'; render(); }
     else if (act === 'commit') commit();
   }
   function onPanelInput(e) {
@@ -912,6 +951,8 @@ var PlotImport = (function () {
     else if (k === 'hint') S.hint = t.value;
     else if (k === 'farm') S.farmId = t.value;
     else if (k === 'crop') S.crop = t.value;
+    else if (k === 'btype') S.btype = t.value;
+    else if (k === 'client') S.client = t.value;
     else if (k === 'name' && S.drafts[i]) {
       S.drafts[i].name = t.value;
       var lay = S.draftLayers[i];

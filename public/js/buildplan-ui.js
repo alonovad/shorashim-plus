@@ -352,6 +352,59 @@
     BP.open(p.id);
   };
 
+  // Footprints brought in from the plot import (a KML, a walked GPS track,
+  // a traced image) become construction projects instead of plots: one
+  // project per outline, the outline as its footprint. A four-cornered,
+  // roughly right-angled outline also sets the building's span (short side)
+  // and length (long side), so the design starts from the measured site.
+  // items: [{ name, ring:[{lat,lng}] }]. Resolves { ok, ids }.
+  BP.importFootprints = function importFootprints(items, type, client) {
+    if (!BP.isManager()) {
+      BP.toast('\u26d4 ' + BP.tt('אין הרשאה', 'ไม่มีสิทธิ์', 'لا صلاحية'));
+      return Promise.resolve({ ok: false, ids: [] });
+    }
+    type = (type === 'slab' || type === 'house') ? type : 'shed';
+    return BP.loadAll().then(function () {
+      var ids = [];
+      (items || []).forEach(function (it) {
+        var ring = (it.ring || []).map(function (c) { return { lat: Number(c.lat) || 0, lng: Number(c.lng) || 0 }; });
+        if (ring.length > 3 && ring[0].lat === ring[ring.length - 1].lat && ring[0].lng === ring[ring.length - 1].lng) ring.pop();
+        if (ring.length < 3) return;
+        var area = (window.MapAccess && MapAccess.areaFromLatLngs) ? MapAccess.areaFromLatLngs(ring) : 0;
+        var raw = { id: BP.uid(), type: type, createdAt: Date.now(),
+                    name: String(it.name || '').trim() || BP.typeLabel(type),
+                    client: String(client || '').trim(), footprint: ring, footprintArea: area };
+        var sides = rectSides(ring);
+        if (sides) raw.dims = { span: BP.n1(sides[0]), length: BP.n1(sides[1]) };
+        if (window.Own) Own.stamp(raw); else raw.createdBy = (window.currentUser || {}).username || '';
+        var p = BP.normProject(raw);
+        BP.P.projects.push(p);
+        ids.push(p.id);
+      });
+      if (ids.length) BP.saveP();
+      return { ok: ids.length > 0, ids: ids };
+    });
+  };
+  // [short, long] in metres for a four-corner ring whose corners are all
+  // within 8 degrees of square; otherwise null.
+  function rectSides(ring) {
+    if (ring.length !== 4) return null;
+    var lat0 = ring[0].lat * Math.PI / 180;
+    var xy = ring.map(function (c) { return [c.lng * 111320 * Math.cos(lat0), c.lat * 110574]; });
+    var len = [], i;
+    for (i = 0; i < 4; i++) {
+      var a = xy[(i + 3) % 4], b = xy[i], c = xy[(i + 1) % 4];
+      var u = [a[0] - b[0], a[1] - b[1]], v = [c[0] - b[0], c[1] - b[1]];
+      var lu = Math.hypot(u[0], u[1]), lv = Math.hypot(v[0], v[1]);
+      if (!lu || !lv) return null;
+      var ang = Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1]) / (lu * lv)))) * 180 / Math.PI;
+      if (Math.abs(ang - 90) > 8) return null;
+      len.push(lv);
+    }
+    var s1 = (len[0] + len[2]) / 2, s2 = (len[1] + len[3]) / 2;
+    return s1 <= s2 ? [s1, s2] : [s2, s1];
+  }
+
   BP.delProject = function delProject(id) {
     var before = BP.projById(id);
     if (!before) { BP.render(); return; }
