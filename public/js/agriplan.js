@@ -3122,8 +3122,7 @@ var AgriPlan = (function () {
     var o = radiusOf(p), full = Math.PI * o.r * o.r, a = radiusArea(o), m = tt('מ׳', 'ม.', 'م');
     var lap = 2 * o.r > o.sp;
     return '<div style="font-size:.76rem;line-height:1.5;margin-top:3px;">' +
-      tt('רדיוס', 'รัศมี', 'نصف القطر') + ' <b>' + o.r + ' ' + m + '</b> · ' + tt('קוטר', 'เส้นผ่านศูนย์กลาง', 'القطر') + ' ' + n1(2 * o.r) + ' ' + m +
-      ' · ' + tt('בין עצים', 'ระหว่างต้น', 'بين الأشجار') + ' ' + o.sp + ' ' + m + ' · ' + tt('בין שורות', 'ระหว่างแถว', 'بين الصفوف') + ' ' + o.rs + ' ' + m +
+      tt('רדיוס', 'รัศมี', 'نصف القطر') + ' <b>' + o.r + ' ' + m + '</b>' +
       '<br>' + tt('שטח מרוסס לעץ', 'พื้นที่พ่น/ต้น', 'المساحة المرشوشة/شجرة') + ' ≈ <b>' + Math.round(a) + ' ' + tt('מ"ר', 'ตร.ม.', 'م²') + '</b>' +
       (Math.round(a) < Math.round(full) ? ' <span style="opacity:.75;">(' + tt('עיגול מלא', 'วงกลมเต็ม', 'دائرة كاملة') + ' ' + Math.round(full) + ' - ' + tt('בניכוי חפיפה', 'หักส่วนซ้อน', 'بعد خصم التداخل') + ')</span>' : '') +
       (a > 0 ? '<div style="margin-top:5px;padding:6px 10px;border-radius:8px;background:#ef6c00;color:#fff;font-size:.95rem;font-weight:800;display:inline-block;-webkit-print-color-adjust:exact;print-color-adjust:exact;">' +
