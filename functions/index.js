@@ -2066,7 +2066,9 @@ async function runBackup(opt) {
     return { url, name: path.split("/").pop(), bytes: Number(meta.size) || 0, counts };
 }
 exports.backupAll = onCall(
-  { region: "us-central1", memory: "1GiB", timeoutSeconds: 540, maxInstances: 1, concurrency: 1 },
+  // a full backup took 10.5 minutes on 29 Nov 2026 (11 MB, every document
+  // and file) - past the old 9-minute limit
+  { region: "us-central1", memory: "1GiB", timeoutSeconds: 1800, maxInstances: 1, concurrency: 1 },
   async (request) => {
     if (!request.auth) throw new HttpsError("unauthenticated", "Sign in required");
     const tok = request.auth.token || {};
@@ -2078,7 +2080,7 @@ exports.backupAll = onCall(
 // every night at 02:30: a full backup kept 30 nights (backups/nightly/), so
 // there is always a recent copy to go back to, without anyone remembering
 exports.backupNightly = onSchedule(
-  { region: "us-central1", schedule: "every day 02:30", timeZone: "Asia/Jerusalem", memory: "1GiB", timeoutSeconds: 540, retryCount: 1 },
+  { region: "us-central1", schedule: "every day 02:30", timeZone: "Asia/Jerusalem", memory: "1GiB", timeoutSeconds: 1800, retryCount: 1 },
   async () => { const r = await runBackup({ nightly: true, by: "nightly" }); console.log("nightly backup", r.name, r.bytes, JSON.stringify(r.counts)); }
 );
 // admin: the nightly backups with download links

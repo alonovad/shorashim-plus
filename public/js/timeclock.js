@@ -1580,18 +1580,52 @@ var TimeClock = (function() {
     var btn = document.getElementById('tcFullBk');
     if (!window.firebase || !firebase.app) return;
     if (btn) { btn.disabled = true; btn.dataset.t = btn.textContent; btn.textContent = '⏳ ' + tt('מכין גיבוי מלא… זה יכול לקחת כמה דקות', 'กำลังเตรียม…', 'جارٍ التحضير…'); }
-    var fn = firebase.app().functions('us-central1').httpsCallable('backupAll', { timeout: 540000 });
-    fn({}).then(function (r) {
-      var d = r.data || {};
+    // The backup runs on the server and can take longer than a phone or a
+    // tab stays patient (10.5 minutes on 29 Nov 2026). Besides waiting for
+    // the answer, ask every 30 s whether a backup newer than this press has
+    // landed in storage, and hand it over from there - so the link arrives
+    // even when the call itself gives up.
+    var t0 = Date.now(), finished = false, poll = null;
+    var finish = function () { finished = true; if (poll) clearInterval(poll); if (btn) { btn.disabled = false; btn.textContent = btn.dataset.t || btn.textContent; } };
+    var hand = function (d) {
+      if (finished) return;
+      finish();
       var a = document.createElement('a'); a.href = d.url; a.download = d.name || 'shorashim-backup.zip'; a.rel = 'noopener';
       document.body.appendChild(a); a.click(); setTimeout(function () { a.remove(); }, 2000);
-      var c = d.counts || {};
-      if (typeof showToast === 'function') showToast('✅ ' + tt('הגיבוי הורד', 'ดาวน์โหลดแล้ว', 'تم التنزيل') + ': ' + Math.round((d.bytes || 0) / 1048576 * 10) / 10 + ' MB · ' +
-        (c.docs || 0) + ' ' + tt('מסמכים', 'เอกสาร', 'مستندات') + ' · ' + (c.files || 0) + ' ' + tt('קבצים', 'ไฟล์', 'ملفات') + ' · ' + (c.users || 0) + ' ' + tt('משתמשים', 'ผู้ใช้', 'مستخدمين'));
+      // a download started without a tap can be blocked: keep a link too
+      if (btn && btn.parentNode && d.url) {
+        var old = document.getElementById('tcFullBkLink'); if (old) old.remove();
+        var l = document.createElement('a'); l.id = 'tcFullBkLink'; l.href = d.url; l.target = '_blank'; l.rel = 'noopener';
+        l.style.cssText = 'display:block;padding:10px;border-radius:10px;background:#e3f2fd;color:#0d47a1;font-weight:700;text-align:center;text-decoration:none;';
+        l.textContent = '⬇️ ' + tt('הורד את הגיבוי', 'ดาวน์โหลดสำรอง', 'تنزيل النسخة') + ' (' + Math.round((d.bytes || 0) / 1048576 * 10) / 10 + ' MB)';
+        btn.parentNode.insertBefore(l, btn.nextSibling);
+      }
+      var c = d.counts || null;
+      if (typeof showToast === 'function') showToast('✅ ' + tt('הגיבוי מוכן והורד', 'สำรองพร้อมแล้ว', 'النسخة جاهزة') + ': ' + Math.round((d.bytes || 0) / 1048576 * 10) / 10 + ' MB' +
+        (c ? ' · ' + (c.docs || 0) + ' ' + tt('מסמכים', 'เอกสาร', 'مستندات') + ' · ' + (c.files || 0) + ' ' + tt('קבצים', 'ไฟล์', 'ملفات') + ' · ' + (c.users || 0) + ' ' + tt('משתמשים', 'ผู้ใช้', 'مستخدمين') : ''));
+    };
+    var list = firebase.app().functions('us-central1').httpsCallable('backupList', { timeout: 60000 });
+    poll = setInterval(function () {
+      if (finished) return;
+      if (Date.now() - t0 > 40 * 60000) { finish(); return; }
+      list({}).then(function (r) {
+        var f = (((r && r.data) || {}).files || []).filter(function (x) { return !x.nightly && x.url && x.at && Date.parse(x.at) > t0; });
+        if (f.length) hand(f[0]);
+      }, function () {});
+    }, 30000);
+    var fn = firebase.app().functions('us-central1').httpsCallable('backupAll', { timeout: 1800000 });
+    fn({}).then(function (r) {
+      hand(r.data || {});
     }, function (e) {
       var code = String((e && e.code) || '');
+      if (/deadline|unavailable/.test(code) && !finished) {
+        // the call gave up, the server goes on: the link comes from the poll
+        if (btn) btn.textContent = '⏳ ' + tt('הגיבוי עדיין רץ בשרת. הקישור יופיע כאן כשיסתיים', 'ยังทำงานอยู่', 'لا يزال يعمل');
+        return;
+      }
+      finish();
       if (typeof showToast === 'function') showToast('❌ ' + (/not-found/.test(code) ? tt('פונקציית הגיבוי עוד לא נפרסה (firebase deploy --only functions:backupAll)', 'ยังไม่ได้ติดตั้ง', 'الدالة غير منشورة') : tt('הגיבוי נכשל', 'ล้มเหลว', 'فشل') + ': ' + ((e && e.message) || code)));
-    }).then(function () { if (btn) { btn.disabled = false; btn.textContent = btn.dataset.t || btn.textContent; } });
+    });
   }
 
   // the server makes a full backup every night (backupNightly) and keeps 30
