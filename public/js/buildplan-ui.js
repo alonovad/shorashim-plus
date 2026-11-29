@@ -1714,6 +1714,25 @@
     return k === 'member' ? BP.tt('פרופיל / קורה', 'โปรไฟล์/คาน', 'مقطع / جسر') : BP.tt('קופסה / קיר', 'กล่อง/ผนัง', 'صندوق / جدار');
   }
 
+  // What the slab is made of, and the thickness controls that go with it.
+  function surfaceSel(id, d) {
+    var o = [['concrete', BP.tt('בטון', 'คอนกรีต', 'خرسانة')],
+             ['asphalt', BP.tt('אספלט על מצע מהודק', 'แอสฟัลต์บนชั้นรองบดอัด', 'أسفلت على طبقة مدكوكة')],
+             ['base', BP.tt('מצע מהודק', 'ชั้นรองบดอัด', 'طبقة أساس مدكوكة')]];
+    return '<div style="grid-column:1/-1;"><div class="bp-lbl">' + BP.tt('סוג משטח', 'ชนิดพื้น', 'نوع السطح') + '</div>' +
+      '<select class="bp-in" onchange="BuildPlan._dim(' + id + ',\'surface\',this.value)">' +
+      o.map(function (x) { return '<option value="' + x[0] + '"' + (d.surface === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') +
+      '</select></div>';
+  }
+  function surfaceCtls(id, d, concreteLabel) {
+    if (d.surface === 'asphalt') {
+      return ctl(id, 'slabTh', BP.tt('עובי אספלט (מ\')', 'หนาแอสฟัลต์', 'سماكة الأسفلت'), d.slabTh, 0.03, 0.2, 0.01) +
+        ctl(id, 'baseTh', BP.tt('עובי מצע (מ\')', 'หนาชั้นรอง', 'سماكة الطبقة'), d.baseTh, 0.1, 0.8, 0.05);
+    }
+    if (d.surface === 'base') return ctl(id, 'baseTh', BP.tt('עובי מצע (מ\')', 'หนาชั้นรอง', 'سماكة الطبقة'), d.baseTh, 0.1, 0.8, 0.05);
+    return ctl(id, 'slabTh', concreteLabel, d.slabTh, 0.08, 0.5, 0.01);
+  }
+
   function designTab(p) {
     var id = p.id, d = p.dims;
 
@@ -1728,7 +1747,8 @@
           '<div class="bp-grid">' +
             ctl(id, 'length', BP.tt('אורך (מ\')', 'ยาว', 'الطول'), d.length, 2, 80, 0.5) +
             ctl(id, 'span',   BP.tt('רוחב (מ\')', 'กว้าง', 'العرض'), d.span, 2, 40, 0.5) +
-            ctl(id, 'slabTh', BP.tt('עובי (מ\')', 'หนา', 'السماكة'), d.slabTh, 0.08, 0.5, 0.01) +
+            surfaceSel(id, d) +
+            surfaceCtls(id, d, BP.tt('עובי (מ\')', 'หนา', 'السماكة')) +
             ctl(id, 'waste',  BP.tt('פחת %', 'เผื่อ %', 'هدر %'), d.waste, 0, 25, 1) +
           '</div>' +
           (p.footprintArea > 0 ? '<div style="font-size:.78rem;color:var(--accent,#ff9f43);margin-top:8px;">' +
@@ -1994,7 +2014,7 @@
         '<div class="bp-grid">' +
           ctl(id, 'footW', BP.tt('צלע בסיס (מ\')', 'ด้านฐาน', 'ضلع القاعدة'), d.footW, 0.4, 3, 0.1) +
           ctl(id, 'footD', BP.tt('עומק בסיס (מ\')', 'ลึกฐาน', 'عمق القاعدة'), d.footD, 0.4, 2.5, 0.1) +
-          ctl(id, 'slabTh', BP.tt('עובי משטח (מ\')', 'หนาพื้น', 'سماكة السطح'), d.slabTh, 0.08, 0.5, 0.01) +
+          (p.hasSlab ? surfaceSel(id, d) + surfaceCtls(id, d, BP.tt('עובי משטח (מ\')', 'หนาพื้น', 'سماكة السطح')) : ctl(id, 'slabTh', BP.tt('עובי משטח (מ\')', 'หนาพื้น', 'سماكة السطح'), d.slabTh, 0.08, 0.5, 0.01)) +
           ctl(id, 'soilBearing', BP.tt('כושר נשיאה (kPa)', 'กำลังรับดิน', 'تحمل التربة'), d.soilBearing, 60, 400, 10) +
         '</div>' +
         '<div id="bpFound" style="margin-top:8px;">' + BP.footingSummary(p) + '</div>' +

@@ -704,7 +704,12 @@ window.BuildPlanInternals = BuildPlanInternals;
       pitch:   Number(d.pitch)   || 10,   // deg
       purlinSp: Number(d.purlinSp) || 1.5,
       girtSp:   Number(d.girtSp)   || 1.5,
-      slabTh:   Number(d.slabTh)   || 0.15, // m
+      slabTh:   Number(d.slabTh)   || 0.15, // m - concrete, or the asphalt layer
+      // What the slab is made of: concrete (with mesh), asphalt laid on a
+      // compacted base, or compacted base alone (a yard, a track). The base
+      // under asphalt or on its own is baseTh thick.
+      surface:  (d.surface === 'asphalt' || d.surface === 'base') ? d.surface : 'concrete',
+      baseTh:   Number(d.baseTh)   || 0.2,  // m
       slabArea: Number(d.slabArea) || 0,    // m², 0 = derive from span×length
       waste:    Number(d.waste)    || 8,    // %
       colProfile:    String(d.colProfile    || 'HEA 160'),

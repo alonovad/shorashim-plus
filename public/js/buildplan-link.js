@@ -185,7 +185,7 @@
   var BOOL = { walls: 1, gutter: 1, footings: 1, fence: 1,
                haunch: 1, taper: 1, bracing: 1, door: 1,
                mapGround: 1, callouts: 1, shadows: 1, dims: 1, colExisting: 1, roofShow: 1 };
-  var TEXT = { roofType: 1, wallMode: 1, roofClad: 1, wallClad: 1, rafterType: 1, scaleRef: 1,
+  var TEXT = { surface: 1, roofType: 1, wallMode: 1, roofClad: 1, wallClad: 1, rafterType: 1, scaleRef: 1,
                colProfile: 1, rafterProfile: 1, purlinProfile: 1, girtProfile: 1,
                braceType: 1, haunchProfile: 1,
                trussBotProfile: 1, trussWebProfile: 1, girderProfile: 1,
@@ -288,7 +288,10 @@
       var a = BP.slabArea(p);
       host.innerHTML =
         row(BP.tt('שטח', 'พื้นที่', 'المساحة'), BP.n1(a) + ' \u05de"\u05e8') +
-        row(BP.tt('בטון', 'คอนกรีต', 'خرسانة'), BP.n2(a*d.slabTh) + ' \u05de"\u05e7');
+        (d.surface === 'asphalt' ? row(BP.tt('אספלט', 'แอสฟัลต์', 'أسفلت'), BP.n1(a) + ' \u05de"\u05e8 \u00b7 ' + d.slabTh + ' \u05de\'') : '') +
+        (d.surface === 'asphalt' || d.surface === 'base'
+          ? row(BP.tt('מצע מהודק', 'ชั้นรองบดอัด', 'طبقة مدكوكة'), BP.n2(a * d.baseTh) + ' \u05de"\u05e7')
+          : row(BP.tt('בטון', 'คอนกรีต', 'خرسانة'), BP.n2(a*d.slabTh) + ' \u05de"\u05e7'));
       return;
     }
     var g = BP.geom(d), ft = BP.footing(d), con = BP.concrete(p);
@@ -512,9 +515,19 @@
       st.push([BP.tt('עבודות עפר ומצע', 'งานดินและฐาน', 'أعمال الحفر والأساس'),
         BP.tt('חישוף, פילוס, מצע מהודק בשכבות 20 ס"מ. בדיקת ניקוז — משטח שאוסף מים ייסדק.',
            'ปรับพื้นและบดอัด', 'تسوية ودك')]);
-      st.push([BP.tt('יציקת משטח', 'เทพื้น', 'صب السطح'),
-        BP.tt('רשת מרותכת על ספסרים, עובי ' + BP.n1(d.slabTh) + ' מ\'. תפרי התפשטות כל 5-6 מ\'. ' +
-           'אשפרה 7 ימים לפחות.', 'เทพื้นและบ่ม', 'الصب والمعالجة')]);
+      if (d.surface === 'asphalt') {
+        st.push([BP.tt('מצע ואספלט', 'ชั้นรองและแอสฟัลต์', 'الطبقة والأسفلت'),
+          BP.tt('מצע מהודק ' + BP.n2(d.baseTh) + ' מ\' בשכבות, ריסוס ביטומן, אספלט ' + BP.n2(d.slabTh) + ' מ\' מהודק במכבש. שיפוע ניקוז 1-2%.',
+            'ชั้นรอง แล้วแอสฟัลต์', 'طبقة ثم أسفلت')]);
+      } else if (d.surface === 'base') {
+        st.push([BP.tt('מצע מהודק', 'ชั้นรองบดอัด', 'طبقة مدكوكة'),
+          BP.tt('מצע ' + BP.n2(d.baseTh) + ' מ\' בשכבות של עד 20 ס"מ, הרטבה והידוק במכבש. שיפוע ניקוז 1-2%.',
+            'บดอัดเป็นชั้น', 'دك على طبقات')]);
+      } else {
+        st.push([BP.tt('יציקת משטח', 'เทพื้น', 'صب السطح'),
+          BP.tt('רשת מרותכת על ספסרים, עובי ' + BP.n1(d.slabTh) + ' מ\'. תפרי התפשטות כל 5-6 מ\'. ' +
+             'אשפרה 7 ימים לפחות.', 'เทพื้นและบ่ม', 'الصب والمعالجة')]);
+      }
     }
 
     // Gate on the COMPONENT, not on p.type. p.type only says what shape a
@@ -724,7 +737,9 @@
            BP.tt('גובה', 'สูง', 'ارتفاع') + ' ' + BP.n1(d.eaves) + ' m, ' +
            BP.tt('שיפוע', 'ชัน', 'ميل') + ' ' + BP.n1(d.pitch) + '°, ' +
            g.frames + ' ' + BP.tt('מסגרות', 'เฟรม', 'إطارات') + ' @ ' + BP.n1(g.actualBay) + ' m'
-         : '<br>' + BP.n1(BP.slabArea(p)) + ' \u05de"\u05e8 \u00d7 ' + d.slabTh + ' \u05de\'') +
+         : '<br>' + BP.n1(BP.slabArea(p)) + ' \u05de"\u05e8 \u00d7 ' + (d.surface === 'base' ? d.baseTh : d.slabTh) + ' \u05de\'' +
+           (d.surface === 'asphalt' ? ' ' + BP.tt('אספלט', 'แอสฟัลต์', 'أسفلت') + ' + ' + d.baseTh + ' \u05de\' ' + BP.tt('מצע', 'ชั้นรอง', 'طبقة') :
+            d.surface === 'base' ? ' ' + BP.tt('מצע מהודק', 'ชั้นรองบดอัด', 'طبقة مدكوكة') : '')) +
       (p.footprintArea > 0 ? '<br>' + BP.tt('שטח מסומן במפה', 'พื้นที่จากแผนที่', 'المساحة المرسومة') +
         ': ' + BP.n1(p.footprintArea) + ' \u05de"\u05e8' : '') +
       '</div>';

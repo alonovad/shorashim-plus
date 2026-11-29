@@ -403,25 +403,31 @@
     var out = [];
     out.push('<rect x="' + x0 + '" y="' + y0 + '" width="' + (sLen * s) + '" height="' + (sWid * s) +
       '" fill="var(--text-muted,#888)" opacity=".22" stroke="var(--text-muted,#aaa)" stroke-width="2"/>');
-    // mesh
-    for (var i = 1; i < 8; i++) {
+    var conc = !d.surface || d.surface === 'concrete';
+    // mesh - a concrete slab only
+    for (var i = 1; conc && i < 8; i++) {
       out.push('<line x1="' + (x0 + sLen * s * i / 8) + '" y1="' + y0 + '" x2="' + (x0 + sLen * s * i / 8) +
         '" y2="' + (y0 + sWid * s) + '" stroke="var(--water,#4fc3f7)" stroke-width="1" opacity=".5"/>');
     }
-    for (var j = 1; j < 4; j++) {
+    for (var j = 1; conc && j < 4; j++) {
       out.push('<line x1="' + x0 + '" y1="' + (y0 + sWid * s * j / 4) + '" x2="' + (x0 + sLen * s) +
         '" y2="' + (y0 + sWid * s * j / 4) + '" stroke="var(--water,#4fc3f7)" stroke-width="1" opacity=".5"/>');
     }
+    var thTxt = d.surface === 'base' ? d.baseTh : d.slabTh;
     out.push('<text x="' + (x0 + sLen * s / 2) + '" y="' + (y0 + sWid * s / 2 + 5) +
       '" fill="var(--text,#eee)" font-size="15" font-weight="800" text-anchor="middle">' +
-      BP.n1(a) + ' \u05de"\u05e8 \u00b7 ' + d.slabTh + ' \u05de\'</text>');
+      BP.n1(a) + ' \u05de"\u05e8 \u00b7 ' + thTxt + ' \u05de\'</text>');
     out.push('<text x="' + (x0 + sLen * s / 2) + '" y="' + (y0 + sWid * s + 24) +
       '" fill="var(--text-muted,#aaa)" font-size="12" text-anchor="middle">' +
-      BP.n2(a * d.slabTh) + ' \u05de"\u05e7 ' + BP.tt('בטון', 'คอนกรีต', 'خرسانة') + '</text>');
+      (d.surface === 'asphalt'
+        ? BP.tt('אספלט', 'แอสฟัลต์', 'أسفلت') + ' ' + d.slabTh + ' \u05de\' \u00b7 ' + BP.n2(a * d.baseTh) + ' \u05de"\u05e7 ' + BP.tt('מצע מהודק', 'ชั้นรองบดอัด', 'طبقة مدكوكة')
+        : d.surface === 'base'
+          ? BP.n2(a * d.baseTh) + ' \u05de"\u05e7 ' + BP.tt('מצע מהודק', 'ชั้นรองบดอัด', 'طبقة مدكوكة')
+          : BP.n2(a * d.slabTh) + ' \u05de"\u05e7 ' + BP.tt('בטון', 'คอนกรีต', 'خرسانة')) + '</text>');
     // The blue grid above has always been drawn. Now it says what it is —
     // Q188 sheets and a tied #Ø10@15 mat are different products at
     // different prices, and the drawing was silent about which.
-    if (typeof Rebar !== 'undefined' && d.rebar && d.rebar.show) {
+    if (conc && typeof Rebar !== 'undefined' && d.rebar && d.rebar.show) {
       var ml = Rebar.slabLabel(d.rebar);
       if (ml) {
         out.push('<text x="' + (x0 + sLen * s / 2) + '" y="' + (y0 + sWid * s + 40) +

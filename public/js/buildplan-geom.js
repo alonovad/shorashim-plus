@@ -106,10 +106,24 @@
     };
   };
 
+  // A slab that is not concrete: asphalt over a compacted base, or the
+  // compacted base alone. Pushes its lines and returns true; returns false
+  // for concrete, which the callers bill as before (concrete + mesh).
+  // Priced from the catalogue by these names, like every other line.
+  BP.surfaceLines = function surfaceLines(d, area, w, push, grp) {
+    if (!d || !(area > 0) || !d.surface || d.surface === 'concrete') return false;
+    var mm = BP.dsp("מ'"), m2 = BP.dsp('מ"ר');
+    if (d.surface === 'asphalt') {
+      push('אספלט', area * w, 'מ"ר', BP.tt('עובי', 'หนา', 'سماكة') + ' ' + d.slabTh + ' ' + mm, grp);
+    }
+    push('מצע מהודק', area * d.baseTh * w, 'מ"ק', BP.n1(area) + ' ' + m2 + ' \u00d7 ' + d.baseTh + ' ' + mm, grp);
+    return true;
+  };
+
   BP.concrete = function concrete(p) {
     var d = p.dims;
     var a = BP.slabArea(p);
-    var slab = a * d.slabTh;
+    var slab = (d.surface && d.surface !== 'concrete') ? 0 : a * d.slabTh;
     var f = (p.type === 'slab' || !d.footings || d.colExisting) ? { volAll: 0, n: 0 } : BP.footing(d);
     return { area: a, slab: slab, footings: f.volAll, pads: f.n, total: slab + f.volAll };
   };
@@ -167,11 +181,14 @@
     function rest() {
       if (p.planSlab) {
         var d = p.dims, a = BP.slabArea(p), g = BP.tt('משטח בטון', 'พื้นคอนกรีต', 'سطح خرساني');
-        push('בטון ב-30', a * d.slabTh * w, 'מ"ק', BP.n1(a) + ' ' + BP.dsp('מ"ר') + ' \u00d7 ' + d.slabTh + ' ' + BP.dsp("מ'"), g);
-        if (typeof Rebar !== 'undefined') {
-          Rebar.slabTakeoff(d.rebar, a, w).forEach(function (r) { push(r.name, r.qty, r.unit, r.note, g); });
-        } else {
-          push('רשת פלדה Q188', Math.ceil(a / (6 * 2.35) * 1.1), "יח'", '', g);
+        // asphalt or compacted base: their own lines, no concrete, no mesh
+        if (!BP.surfaceLines(d, a, w, push, g)) {
+          push('בטון ב-30', a * d.slabTh * w, 'מ"ק', BP.n1(a) + ' ' + BP.dsp('מ"ר') + ' \u00d7 ' + d.slabTh + ' ' + BP.dsp("מ'"), g);
+          if (typeof Rebar !== 'undefined') {
+            Rebar.slabTakeoff(d.rebar, a, w).forEach(function (r) { push(r.name, r.qty, r.unit, r.note, g); });
+          } else {
+            push('רשת פלדה Q188', Math.ceil(a / (6 * 2.35) * 1.1), "יח'", '', g);
+          }
         }
       }
       (p.extras || []).forEach(function (e) { if (!e.plan) push(e.name, e.qty, e.unit, ''); });
@@ -242,14 +259,16 @@
 
     if (p.type === 'slab') {
       var a = BP.slabArea(p);
-      push('בטון ב-30', a * d.slabTh * w, 'מ"ק',
-        BP.n1(a) + ' ' + BP.dsp('מ"ר') + ' \u00d7 ' + d.slabTh + ' ' + BP.dsp("מ'"));
-      pushSlabSteel(a, '');
-      // Edge trimmers around the perimeter, two per side. The diameter
-      // follows the spec rather than being frozen at Ø12.
-      var edgeD = (typeof Rebar !== 'undefined' && d.rebar) ? d.rebar.mainD : 12;
-      push('ברזל זיון ' + edgeD + ' מ"מ', Math.sqrt(a) * 4 * 2 * w, "מ'",
-        BP.tt('היקף וחיזוקים', 'ขอบและเสริม', 'محيط وتقوية'));
+      if (!BP.surfaceLines(d, a, w, push, '')) {
+        push('בטון ב-30', a * d.slabTh * w, 'מ"ק',
+          BP.n1(a) + ' ' + BP.dsp('מ"ר') + ' \u00d7 ' + d.slabTh + ' ' + BP.dsp("מ'"));
+        pushSlabSteel(a, '');
+        // Edge trimmers around the perimeter, two per side. The diameter
+        // follows the spec rather than being frozen at Ø12.
+        var edgeD = (typeof Rebar !== 'undefined' && d.rebar) ? d.rebar.mainD : 12;
+        push('ברזל זיון ' + edgeD + ' מ"מ', Math.sqrt(a) * 4 * 2 * w, "מ'",
+          BP.tt('היקף וחיזוקים', 'ขอบและเสริม', 'محيط وتقوية'));
+      }
       (p.extras || []).forEach(function (e) { push(e.name, e.qty, e.unit, ''); });
       componentLines(p).forEach(function (l) { push(l.name, l.qty, l.unit, l.note, l.grp); });
       return out;
@@ -262,8 +281,10 @@
     if (!wantStruct) {
       if (wantSlab) {
         var sa = BP.slabArea(p);
-        push('בטון ב-30', sa * d.slabTh * w, 'מ"ק', BP.tt('רצפה', 'พื้น', 'أرضية'));
-        pushSlabSteel(sa, BP.tt('רצפה', 'พื้น', 'أرضية'));
+        if (!BP.surfaceLines(d, sa, w, push, '')) {
+          push('בטון ב-30', sa * d.slabTh * w, 'מ"ק', BP.tt('רצפה', 'พื้น', 'أرضية'));
+          pushSlabSteel(sa, BP.tt('רצפה', 'พื้น', 'أرضية'));
+        }
       }
       (p.extras || []).forEach(function (e) { push(e.name, e.qty, e.unit, ''); });
       componentLines(p).forEach(function (l) { push(l.name, l.qty, l.unit, l.note, l.grp); });
@@ -384,7 +405,8 @@
     }
     // Foundation under the frame, always poured with a shed.
     var fa = BP.slabArea(p);
-    if (wantSlab) push('בטון ב-30', fa * d.slabTh * w, 'מ"ק', BP.tt('רצפה', 'พื้น', 'أرضية'));
+    var floorDone = wantSlab && BP.surfaceLines(d, fa, w, push, '');
+    if (wantSlab && !floorDone) push('בטון ב-30', fa * d.slabTh * w, 'מ"ק', BP.tt('רצפה', 'พื้น', 'أرضية'));
     if (d.footings && !d.colExisting) {
       var ft = BP.footing(d);
       push('בטון ב-30', ft.volAll * w, 'מ"ק',
@@ -415,7 +437,7 @@
       push('עמוד גדר', Math.ceil(per / 2.5), "יח'", BP.n1(d.fenceH) + ' ' + BP.dsp("מ'"));
       push('רשת גדר', per, "מ'", BP.n1(d.fenceH) + ' ' + BP.dsp("מ'") + ' ' + BP.tt('גובה', 'สูง', 'ارتفاع'));
     }
-    if (wantSlab) pushSlabSteel(fa, BP.tt('רצפה', 'พื้น', 'أرضية'));
+    if (wantSlab && !floorDone) pushSlabSteel(fa, BP.tt('רצפה', 'พื้น', 'أرضية'));
     (p.extras || []).forEach(function (e) { push(e.name, e.qty, e.unit, ''); });
     componentLines(p).forEach(function (l) { push(l.name, l.qty, l.unit, l.note, l.grp); });
     return out;
