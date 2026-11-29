@@ -2237,14 +2237,20 @@
         'onchange="BuildPlan._dim(' + id + ',\'' + key + '\',this.value)"></div>';
     };
     return '<div style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(0,0,0,.08);">' +
-      '<div class="bp-lbl">\ud83e\uddf1 ' + BP.tt('משטח בטון', 'พื้นคอนกรีต', 'سطح خرساني') + ' \u00b7 <b>' + BP.n1(a) + ' \u05de"\u05e8</b> \u00b7 ' +
-        BP.n2(a * d.slabTh) + ' \u05de"\u05e7 <span style="opacity:.7;">\u00b7 ' + srcTxt + '</span></div>' +
+      '<div class="bp-lbl">\ud83e\uddf1 ' +
+        (d.surface === 'asphalt' ? BP.tt('משטח אספלט', 'พื้นแอสฟัลต์', 'سطح أسفلت') + ' \u00b7 <b>' + BP.n1(a) + ' \u05de"\u05e8</b> \u00b7 ' + BP.n2(a * d.baseTh) + ' \u05de"\u05e7 ' + BP.tt('מצע', 'ชั้นรอง', 'طبقة')
+         : d.surface === 'base' ? BP.tt('מצע מהודק', 'ชั้นรองบดอัด', 'طبقة مدكوكة') + ' \u00b7 <b>' + BP.n1(a) + ' \u05de"\u05e8</b> \u00b7 ' + BP.n2(a * d.baseTh) + ' \u05de"\u05e7'
+         : BP.tt('משטח בטון', 'พื้นคอนกรีต', 'سطح خرساني') + ' \u00b7 <b>' + BP.n1(a) + ' \u05de"\u05e8</b> \u00b7 ' + BP.n2(a * d.slabTh) + ' \u05de"\u05e7') +
+        ' <span style="opacity:.7;">\u00b7 ' + srcTxt + '</span></div>' +
       '<div class="bp-grid" style="margin-top:6px;">' +
+        surfaceSel(id, d) +
         num('slabArea', BP.tt('שטח (מ"ר, 0 = אוטומטי)', 'พื้นที่ (0=อัตโนมัติ)', 'المساحة (0 = تلقائي)'), d.slabArea || 0, 1) +
-        num('slabTh', BP.tt('עובי (מ\')', 'หนา', 'السماكة'), d.slabTh, 0.01) +
+        (d.surface === 'asphalt' ? num('slabTh', BP.tt('עובי אספלט (מ\')', 'หนาแอสฟัลต์', 'سماكة الأسفلت'), d.slabTh, 0.01) : '') +
+        (d.surface === 'asphalt' || d.surface === 'base' ? num('baseTh', BP.tt('עובי מצע (מ\')', 'หนาชั้นรอง', 'سماكة الطبقة'), d.baseTh, 0.05)
+          : num('slabTh', BP.tt('עובי (מ\')', 'หนา', 'السماكة'), d.slabTh, 0.01)) +
         num('waste', BP.tt('פחת %', 'เผื่อ %', 'هدر %'), d.waste, 1) +
       '</div>' +
-      rebarFields(d.rebar, BP._rebarBind(id), { slab: true }) +
+      (d.surface === 'asphalt' || d.surface === 'base' ? '' : rebarFields(d.rebar, BP._rebarBind(id), { slab: true })) +
     '</div>';
   }
 
