@@ -2582,7 +2582,8 @@ exports.wxAlerts = onSchedule(
 // ═══════════════════════════════════════════
 const { onDocumentWrittenWithAuthContext } = require("firebase-functions/v2/firestore");
 const CL_MAX_CHANGES = 300, CL_MAX_BYTES = 700000;
-const CL_IGNORE_TOP = new Set(["updatedAt", "serverTs"]);
+// `applied`: ids of the device changes already applied (db.js), not data
+const CL_IGNORE_TOP = new Set(["updatedAt", "serverTs", "applied"]);
 const CL_SKIP_DOCS = new Set(["shorashim-wx-alerts"]);
 const clEmailCache = new Map();
 function clEq(a, b) {
