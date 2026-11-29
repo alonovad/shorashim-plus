@@ -1427,8 +1427,6 @@ var TimeClock = (function() {
               tt('🗄️ גיבוי מלא של כל המערכת - נתונים, קבצים ומשתמשים (ZIP)', '🗄️ สำรองทั้งระบบ (ZIP)', '🗄️ نسخة كاملة للنظام (ZIP)') + '</button>' +
               '<button id="tcNightBk" onclick="TimeClock._backupNightlyList()" style="padding:12px;border-radius:10px;border:1px solid #1b5e20;background:#fff;color:#1b5e20;font-family:inherit;font-size:0.9rem;font-weight:700;cursor:pointer;text-align:right;">' +
               tt('🌙 גיבויים אוטומטיים (כל לילה, 30 אחרונים)', '🌙 สำรองอัตโนมัติ (ทุกคืน)', '🌙 نسخ تلقائية (كل ليلة)') + '</button><div id="tcNightList"></div>' : '') +
-            '<button onclick="TimeClock._backupAll()" style="padding:12px;border-radius:10px;border:none;background:#1565c0;color:white;font-family:inherit;font-size:0.9rem;font-weight:600;cursor:pointer;text-align:right;">' + tt('⬇️ הורד גיבוי מלא (JSON)', '⬇️ ดาวน์โหลดสำรองทั้งหมด (JSON)', '⬇️ تنزيل نسخة كاملة (JSON)') + '</button>' +
-            '<label style="padding:12px;border-radius:10px;border:2px dashed #999;font-family:inherit;font-size:0.9rem;font-weight:600;cursor:pointer;text-align:right;display:block;color:#666;">' + tt('⬆️ שחזר מגיבוי', '⬆️ กู้คืนจากสำรอง', '⬆️ استعادة من نسخة') + '<input type="file" accept=".json" onchange="TimeClock._restoreBackup(this.files[0])" style="display:none;"></label>' +
           '</div>' +
         '</div>' +
         '<button onclick="document.getElementById(\'modalContainer\').innerHTML=\'\'" style="margin-top:12px;width:100%;padding:10px;border-radius:10px;border:none;background:#eee;font-family:inherit;cursor:pointer;">' + tt('סגור', 'ปิด', 'إغلاق') + '</button>' +
@@ -1514,37 +1512,6 @@ var TimeClock = (function() {
   }
 
   // ── Backup ──
-
-  function _backupAll() {
-    var backup = { _version: 1, _date: new Date().toISOString(), _type: 'shorashim-plus-backup' };
-    var keys = [
-      'shorashim-users', 'plotMapperSprayData', 'shorashim-valve-plot-map',
-      'shorashim-talgil-config', 'shorashim-crop-types', 'shorashim-workplaces',
-      'shorashim-custom-actions', 'shorashim-custom-budgets', 'shorashim-custom-worker-groups',
-      'shorashim-custom-work-types', 'shorashim-workers', 'shorashim-apps-script-url',
-      'shorashim-receipts', 'shorashim-tasks'
-    ];
-    keys.forEach(function(key) {
-      var val = localStorage.getItem(key);
-      if (val) {
-        try { backup[key] = JSON.parse(val); } catch(e) { backup[key] = val; }
-      }
-    });
-
-    // Also backup timeclock from Firestore
-    if (typeof db !== 'undefined') {
-      db.collection('timeclock').orderBy('punchIn', 'desc').limit(1000).get().then(function(snap) {
-        var records = [];
-        snap.forEach(function(doc) { records.push(doc.data()); });
-        backup['_timeclock'] = records;
-        _downloadBackup(backup);
-      }).catch(function() {
-        _downloadBackup(backup);
-      });
-    } else {
-      _downloadBackup(backup);
-    }
-  }
 
   // Everything on the server - every collection, every uploaded file, the
   // sign-in accounts - zipped by the backupAll function and downloaded.
@@ -1646,67 +1613,6 @@ var TimeClock = (function() {
       var code = String((e && e.code) || '');
       box.innerHTML = '<div style="font-size:.8rem;color:#c62828;padding:6px;">❌ ' + (/not-found/.test(code) ? tt('הפונקציה עוד לא נפרסה', 'ยังไม่ได้ติดตั้ง', 'غير منشورة') : ((e && e.message) || code)) + '</div>';
     });
-  }
-
-  function _downloadBackup(backup) {
-    var json = JSON.stringify(backup, null, 2);
-    var blob = new Blob([json], { type: 'application/json' });
-    var url = URL.createObjectURL(blob);
-    var a = document.createElement('a');
-    a.href = url;
-    a.download = 'shorashim-backup-' + new Date().toISOString().slice(0, 10) + '.json';
-    a.click();
-    URL.revokeObjectURL(url);
-    if (typeof showToast === 'function') showToast('💾 ' + tt('גיבוי הורד', 'ดาวน์โหลดสำรองแล้ว', 'تم تنزيل النسخة'));
-  }
-
-  function _restoreBackup(file) {
-    if (!file) return;
-    if (!confirm(tt('שחזור גיבוי ידרוס את כל הנתונים הנוכחיים. להמשיך?', 'การกู้คืนจะเขียนทับข้อมูลทั้งหมด ดำเนินการต่อ?', 'الاستعادة ستمحو جميع البيانات الحالية. متابعة؟'))) return;
-
-    var reader = new FileReader();
-    reader.onload = function(e) {
-      try {
-        var backup = JSON.parse(e.target.result);
-        if (backup._type !== 'shorashim-plus-backup') {
-          if (typeof showToast === 'function') showToast('❌ ' + tt('קובץ לא תקין', 'ไฟล์ไม่ถูกต้อง', 'ملف غير صالح'));
-          return;
-        }
-
-        var keys = [
-          'shorashim-users', 'plotMapperSprayData', 'shorashim-valve-plot-map',
-          'shorashim-talgil-config', 'shorashim-crop-types', 'shorashim-workplaces',
-          'shorashim-custom-actions', 'shorashim-custom-budgets', 'shorashim-custom-worker-groups',
-          'shorashim-custom-work-types', 'shorashim-workers', 'shorashim-apps-script-url',
-          'shorashim-receipts', 'shorashim-tasks'
-        ];
-        
-        keys.forEach(function(key) {
-          if (backup[key] !== undefined) {
-            var val = typeof backup[key] === 'string' ? backup[key] : JSON.stringify(backup[key]);
-            localStorage.setItem(key, val);
-            if (typeof DB !== 'undefined') DB.save(key, backup[key]);
-          }
-        });
-
-        // Restore timeclock records
-        if (backup['_timeclock'] && typeof db !== 'undefined') {
-          backup['_timeclock'].forEach(function(rec) {
-            if (rec.punchIn && rec.username) {
-              var dateStr = rec.date || new Date(rec.punchIn).toISOString().slice(0, 10);
-              var docId = dateStr + '_' + rec.username + '_' + (rec.shiftIndex || 0);
-              db.collection('timeclock').doc(docId).set(rec).catch(function() {});
-            }
-          });
-        }
-
-        if (typeof showToast === 'function') showToast('✅ ' + tt('גיבוי שוחזר — רענן את הדף', 'กู้คืนแล้ว — รีเฟรชหน้า', 'تمت الاستعادة — حدّث الصفحة'));
-        setTimeout(function() { if (window.ExitGuard) ExitGuard.allowLeave(); location.reload(); }, 2000);
-      } catch(err) {
-        if (typeof showToast === 'function') showToast('❌ ' + tt('שגיאה', 'ข้อผิดพลาด', 'خطأ') + ': ' + err.message);
-      }
-    };
-    reader.readAsText(file);
   }
 
   // ── Admin: Crop Type Management ──
@@ -1820,11 +1726,9 @@ var TimeClock = (function() {
     _saveProfile: _saveProfile,
     _changePassword: _changePassword,
     _exportCSV: _exportCSV,
-    _backupAll: _backupAll,
     _backupFull: _backupFull,
     _backupNightlyList: _backupNightlyList,
     shareApp: shareApp,
-    _restoreBackup: _restoreBackup,
     _addCrop: _addCrop,
     _removeCrop: _removeCrop,
     _setCropBranch: _setCropBranch,
