@@ -147,6 +147,65 @@ var PlotImport = (function () {
     }
     return 0;
   }
+  // ── Exact rectangle ─────────────────────────────────────────────────
+  // The smallest rectangle around a ring: its centre, the direction of its
+  // long side (degrees clockwise from north) and its sides in metres. Used
+  // to turn a traced or walked outline into an exact one ("20 × 30 m")
+  // without losing where it stands or which way it faces.
+  function fitRect(ring) {
+    var o = centroid(ring);
+    var P = ring.map(function (c) { var m = metresFrom(o, c); return [m.e, m.n]; });
+    var best = null;
+    for (var a = 0; a < 180; a += 0.25) {
+      var t = a * Math.PI / 180, ux = Math.sin(t), uy = Math.cos(t);   // along: bearing a
+      var u0 = 1e18, u1 = -1e18, v0 = 1e18, v1 = -1e18;
+      P.forEach(function (p) {
+        var u = p[0] * ux + p[1] * uy, v = -p[0] * uy + p[1] * ux;
+        if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v;
+      });
+      var area = (u1 - u0) * (v1 - v0);
+      if (!best || area < best.area - 1e-9) best = { area: area, a: a, u0: u0, u1: u1, v0: v0, v1: v1 };
+    }
+    var t2 = best.a * Math.PI / 180, ux2 = Math.sin(t2), uy2 = Math.cos(t2);
+    var cu = (best.u0 + best.u1) / 2, cv = (best.v0 + best.v1) / 2;
+    var ce = cu * ux2 - cv * uy2, cn = cu * uy2 + cv * ux2;
+    var c = { lat: o.lat + cn / MPD, lng: o.lng + ce / (MPD * Math.cos(o.lat * Math.PI / 180)) };
+    var L = best.u1 - best.u0, W = best.v1 - best.v0, bearing = best.a;
+    if (W > L) { var tmp = L; L = W; W = tmp; bearing = (bearing + 90) % 180; }
+    return { c: c, bearing: bearing, len: L, wid: W };
+  }
+  // corners of a len × wid rectangle around c, its long side on `bearing`
+  function rectRing(c, bearing, len, wid) {
+    var t = bearing * Math.PI / 180, ux = Math.sin(t), uy = Math.cos(t);
+    var k = MPD * Math.cos(c.lat * Math.PI / 180);
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(function (s) {
+      var u = s[0] * len / 2, v = s[1] * wid / 2;
+      var e = u * ux - v * uy, n = u * uy + v * ux;
+      return { lat: c.lat + n / MPD, lng: c.lng + e / k };
+    });
+  }
+  function startDims(i) {
+    var d = S.drafts[i]; if (!d) return;
+    if (S.dimsIdx === i) { S.dimsIdx = null; render(); return; }
+    var f = fitRect(draftLL(d));
+    S.dimsIdx = i;
+    S.dims = { len: Math.round(f.len * 10) / 10, wid: Math.round(f.wid * 10) / 10, bearing: Math.round(f.bearing * 10) / 10, c: f.c };
+    render();
+  }
+  function applyDims() {
+    var i = S.dimsIdx, d = S.drafts[i]; if (!d || !S.dims) return;
+    var len = parseFloat(S.dims.len), wid = parseFloat(S.dims.wid), br = parseFloat(S.dims.bearing);
+    if (!(len > 0 && wid > 0 && len < 100000 && wid < 100000) || !isFinite(br)) {
+      toast('⚠️ ' + tt('הזן אורך ורוחב במטרים', 'ป้อนความยาวและความกว้างเป็นเมตร', 'أدخل الطول والعرض بالأمتار')); return;
+    }
+    d.ll = rectRing(S.dims.c, ((br % 180) + 180) % 180, len, wid);
+    delete d.px;
+    S.dimsIdx = null;
+    refreshDraftGeometry();
+    render();
+    toast('📐 ' + len + ' × ' + wid + ' ' + tt('מ׳', 'ม.', 'م') + ' · ' + (Math.round(len * wid)) + ' ' + tt('מ"ר', 'ตร.ม.', 'م²'));
+  }
+
   function centroid(ring) {
     var la = 0, ln = 0;
     ring.forEach(function (c) { la += c.lat; ln += c.lng; });
@@ -742,6 +801,10 @@ var PlotImport = (function () {
       '.pi-d .pi-a{font-size:12px;opacity:.7;white-space:nowrap}' +
       '.pi-d .pi-x{background:none;border:0;font-size:17px;cursor:pointer;padding:2px 4px}' +
       '.pi-warn{font-size:11.5px;color:#e65100;padding:0 4px 4px}' +
+      '.pi-dims{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-end;padding:8px;margin:0 0 6px;border-radius:10px;background:rgba(255,111,0,.08)}' +
+      '.pi-dims>.pi-help,.pi-dims>.pi-row{flex-basis:100%}' +
+      '.pi-dims label{display:flex;flex-direction:column;font-size:12px;flex:1;min-width:70px}' +
+      '.pi-dims input{width:100%;box-sizing:border-box;font:inherit;padding:6px;border-radius:8px;border:1px solid rgba(0,0,0,.18)}' +
       '.pi-pill{position:fixed;bottom:70px;left:12px;z-index:1500;border:0;border-radius:20px;' +
       'padding:9px 14px;font:600 14px Heebo,sans-serif;background:#ff6f00;color:#fff;box-shadow:0 3px 12px rgba(0,0,0,.3)}' +
       '.pi-overlay{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none;max-width:none!important}' +
@@ -852,11 +915,24 @@ var PlotImport = (function () {
           (d.conf === 'low' ? '<span title="' + esc(tt('ביטחון נמוך', 'ความมั่นใจต่ำ', 'ثقة منخفضة')) + '">❔</span>' : '') +
           '<button class="pi-x" data-act="zoom" data-i="' + i + '">🎯</button>' +
           '<button class="pi-x" data-act="edit" data-i="' + i + '">✏️</button>' +
+          '<button class="pi-x" data-act="dims" data-i="' + i + '" title="' + esc(tt('מידות מדויקות', 'ขนาดที่แน่นอน', 'أبعاد دقيقة')) + '">📐</button>' +
           '<button class="pi-x" data-act="del" data-i="' + i + '">🗑️</button></div>';
         if (d.overlaps) {
           h += '<div class="pi-warn">⚠️ ' + tt('חופפת לחלקה קיימת', 'ทับซ้อนกับแปลงที่มีอยู่', 'تتداخل مع قطعة موجودة') + ': ' + esc(d.overlaps) + '</div>';
         }
         if (d.note) h += '<div class="pi-warn">' + esc(d.note) + '</div>';
+        if (S.dimsIdx === i && S.dims) {
+          var mm = tt('מ׳', 'ม.', 'م');
+          h += '<div class="pi-dims">' +
+            '<div class="pi-help" style="margin:0 0 6px">' + tt('הצורה תהפוך למלבן מדויק באותו מקום ובאותו כיוון. כיוון: מעלות מהצפון של הצלע הארוכה.',
+              'รูปจะกลายเป็นสี่เหลี่ยมที่แน่นอน ณ ตำแหน่งและทิศเดิม ทิศ: องศาจากทิศเหนือของด้านยาว',
+              'يصبح الشكل مستطيلًا دقيقًا في المكان والاتجاه نفسيهما. الاتجاه: درجات الضلع الطويل من الشمال.') + '</div>' +
+            '<label>' + tt('אורך', 'ยาว', 'الطول') + ' (' + mm + ')<input type="number" step="0.1" min="0" data-in="dlen" value="' + S.dims.len + '"></label>' +
+            '<label>' + tt('רוחב', 'กว้าง', 'العرض') + ' (' + mm + ')<input type="number" step="0.1" min="0" data-in="dwid" value="' + S.dims.wid + '"></label>' +
+            '<label>' + tt('כיוון', 'ทิศ', 'الاتجاه') + ' (°)<input type="number" step="0.5" data-in="dbr" value="' + S.dims.bearing + '"></label>' +
+            '<div class="pi-row" style="margin:6px 0 0"><button class="pi-btn pri" data-act="dimsApply" style="flex:1">📐 ' + tt('החל', 'ใช้', 'طبّق') + '</button>' +
+            '<button class="pi-btn" data-act="dims" data-i="' + i + '">' + tt('ביטול', 'ยกเลิก', 'إلغاء') + '</button></div></div>';
+        }
       });
 
       var nInc = S.drafts.filter(function (d) { return d.include; }).length;
@@ -934,7 +1010,10 @@ var PlotImport = (function () {
     else if (act === 'detect') detect();
     else if (act === 'zoom' && m && S.draftLayers[i]) m.fitBounds(S.draftLayers[i].getBounds(), { padding: [60, 60], maxZoom: 18 });
     else if (act === 'edit') startEdit(i);
+    else if (act === 'dims') startDims(i);
+    else if (act === 'dimsApply') applyDims();
     else if (act === 'del') {
+      if (S.dimsIdx != null) S.dimsIdx = null;
       S.drafts.splice(i, 1);
       if (S.editIdx === i) S.editIdx = null;
       else if (S.editIdx != null && S.editIdx > i) S.editIdx--;
@@ -951,6 +1030,7 @@ var PlotImport = (function () {
     else if (k === 'hint') S.hint = t.value;
     else if (k === 'farm') S.farmId = t.value;
     else if (k === 'crop') S.crop = t.value;
+    else if ((k === 'dlen' || k === 'dwid' || k === 'dbr') && S.dims) S.dims[k === 'dlen' ? 'len' : k === 'dwid' ? 'wid' : 'bearing'] = t.value;
     else if (k === 'btype') S.btype = t.value;
     else if (k === 'client') S.client = t.value;
     else if (k === 'name' && S.drafts[i]) {
