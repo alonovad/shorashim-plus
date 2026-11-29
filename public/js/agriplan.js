@@ -4082,7 +4082,7 @@ var AgriPlan = (function () {
         (p.docSub ? '<div class="sub">' + esc(p.docSub) + '</div>' : '') +
         (o.unit ? '<div class="unit">' + esc(o.unit) + '</div>' : '') +
         '<div class="kpi">' +
-          (p.target ? tt('מזיק', 'ศัตรูพืช', 'الآفة') + ': ' + esc(p.target) + ' · ' : '') +
+          (p.target ? tt('מטרת היישום', 'วัตถุประสงค์การใช้', 'هدف التطبيق') + ': ' + esc(p.target) + ' · ' : '') +
           tt('עונה', 'ฤดูกาล', 'الموسم') + ' ' + esc(year) + ' · ' +
           treesText(t) + ' · ' +
           ((t.ops || []).length > 1 ? opsLine(t, ' · ') : n1(t.waterL).toLocaleString() + ' ' + tt('ליטר תמיסה', 'ลิตร', 'لتر محلول')) +
