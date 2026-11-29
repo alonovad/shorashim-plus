@@ -8,6 +8,276 @@ var DB = (function() {
   var cache = {};
   var saveTimers = {};
 
+  // ── Saving changes, not copies (Nov 2026) ─────────────────────────────
+  // Each shared document used to be written whole, from whatever copy the
+  // device held. A device holding an older copy (a phone left in the
+  // background) overwrote everything others had added since: on 4 Nov 2026
+  // one such save deleted 22 new plots and rolled back tree counts.
+  //
+  // Now a save records only what THIS device changed since the copy it had
+  // (`base`): set this field, add this plot, remove that task. Those changes
+  // are applied to the server's current copy inside a transaction, so other
+  // people's changes stay. Pending changes are kept on the device until the
+  // server has them, so work done without signal is sent when the app is
+  // next online, as before - and an offline device can no longer push a
+  // whole old copy over the server.
+  //
+  // A path step is a key, or {id} for an element of a list whose elements
+  // all carry a unique id (plots, farms, tasks…). Lists without ids are
+  // merged as a multiset of values (an edited element = one out, one in);
+  // lists of numbers or coordinates (outlines) are replaced whole.
+  var base = {};                 // key -> copy this device's changes are measured from
+  var queue = {};                // key -> [{ ops, seq }]
+  var busy = {}, retryT = {}, seqN = 0, waiters = [];
+  var QKEY = 'shorashim-pending-changes';
+  function _clone(x) { return x === undefined ? undefined : JSON.parse(JSON.stringify(x)); }
+  function _isObj(x) { return x != null && typeof x === 'object' && !Array.isArray(x); }
+  function _eq(a, b) {
+    if (a === b) return true;
+    if (a == null || b == null || typeof a !== 'object' || typeof b !== 'object') return false;
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    if (Array.isArray(a)) {
+      if (a.length !== b.length) return false;
+      for (var i = 0; i < a.length; i++) if (!_eq(a[i], b[i])) return false;
+      return true;
+    }
+    var ka = Object.keys(a), kb = Object.keys(b);
+    if (ka.length !== kb.length) return false;
+    for (var j = 0; j < ka.length; j++) if (!Object.prototype.hasOwnProperty.call(b, ka[j]) || !_eq(a[ka[j]], b[ka[j]])) return false;
+    return true;
+  }
+  // stable text of a value, key order ignored (Firestore returns map keys
+  // in its own order)
+  function _key(v) {
+    return JSON.stringify(v, function (k, x) {
+      if (_isObj(x)) { var o = {}; Object.keys(x).sort().forEach(function (kk) { o[kk] = x[kk]; }); return o; }
+      return x;
+    });
+  }
+  function _idList(a) {
+    if (!Array.isArray(a) || !a.length) return false;
+    var seen = {};
+    for (var i = 0; i < a.length; i++) {
+      var e = a[i];
+      if (!_isObj(e) || e.id == null || e.id === '' || typeof e.id === 'object') return false;
+      var k = String(e.id); if (seen[k]) return false; seen[k] = 1;
+    }
+    return true;
+  }
+  function _geomList(a) {
+    return a.some(function (e) {
+      return typeof e === 'number' || Array.isArray(e) || (_isObj(e) && ('lat' in e || 'lng' in e || 'x' in e && 'y' in e));
+    });
+  }
+  function _idStep(st) { return _isObj(st) && st.id !== undefined; }
+  // changes that turn b into l
+  function _diff(b, l, path, out) {
+    if (_eq(b, l)) return out;
+    if (_isObj(b) && _isObj(l)) {
+      Object.keys(b).forEach(function (k) { if (!Object.prototype.hasOwnProperty.call(l, k)) out.push({ op: 'del', path: path.concat([k]) }); });
+      Object.keys(l).forEach(function (k) {
+        if (!Object.prototype.hasOwnProperty.call(b, k)) out.push({ op: 'set', path: path.concat([k]), v: _clone(l[k]) });
+        else _diff(b[k], l[k], path.concat([k]), out);
+      });
+      return out;
+    }
+    if (Array.isArray(b) && Array.isArray(l)) {
+      var bi = !b.length || _idList(b), li = !l.length || _idList(l);
+      if (bi && li && (b.length || l.length) && (_idList(b) || _idList(l))) {
+        var mb = {}, ml = {};
+        b.forEach(function (e) { mb[String(e.id)] = e; });
+        l.forEach(function (e) { ml[String(e.id)] = e; });
+        b.forEach(function (e) { if (!ml[String(e.id)]) out.push({ op: 'del', path: path.concat([{ id: e.id }]) }); });
+        var prev = null;
+        l.forEach(function (e) {
+          var id = String(e.id);
+          if (!mb[id]) out.push({ op: 'add', path: path, v: _clone(e), after: prev });
+          else _diff(mb[id], e, path.concat([{ id: e.id }]), out);
+          prev = e.id;
+        });
+        return out;
+      }
+      if (!_geomList(b) && !_geomList(l)) {
+        // a list without ids: if nobody else touched it, it becomes this
+        // device's list exactly (order included); if someone did, the two
+        // are merged as a multiset - their additions stay, ours are added
+        out.push({ op: 'lmerge', path: path, b: _clone(b), v: _clone(l) });
+        return out;
+      }
+    }
+    out.push({ op: 'set', path: path, v: _clone(l) });
+    return out;
+  }
+  // apply changes to a copy of the server's document; a change whose place
+  // no longer exists (someone removed that plot) is dropped
+  function _apply(doc, ops) {
+    var root = { v: doc };
+    ops.forEach(function (o) {
+      var steps = ['v'].concat(o.path), node = root, i;
+      for (i = 0; i < steps.length - 1; i++) {
+        var st = steps[i], nx;
+        if (_idStep(st)) {
+          if (!Array.isArray(node)) return;
+          nx = node.find(function (e) { return _isObj(e) && String(e.id) === String(st.id); });
+          if (!nx) return;
+        } else {
+          if (!_isObj(node)) return;
+          nx = node[st];
+          if (nx === undefined || nx === null) {
+            if (o.op !== 'set') { if (o.op === 'add' || o.op === 'ladd' || o.op === 'lmerge') { nx = node[st] = {}; } else return; }
+            else nx = node[st] = (_idStep(steps[i + 1]) ? [] : {});
+          }
+        }
+        node = nx;
+      }
+      var last = steps[steps.length - 1];
+      if (o.op === 'set' || o.op === 'del') {
+        if (_idStep(last)) {
+          if (!Array.isArray(node)) return;
+          var at = node.findIndex(function (e) { return _isObj(e) && String(e.id) === String(last.id); });
+          if (at < 0) return;
+          if (o.op === 'del') node.splice(at, 1); else node[at] = _clone(o.v);
+        } else if (_isObj(node)) {
+          if (o.op === 'del') delete node[last]; else node[last] = _clone(o.v);
+        }
+        return;
+      }
+      var list = node[last];
+      if (o.op === 'lmerge') {
+        if (list === undefined || list === null || _eq(list, o.b)) { node[last] = _clone(o.v); return; }
+        if (!Array.isArray(list)) return;
+        var cb = {}, cl = {}, val = {};
+        o.b.forEach(function (e) { var k = _key(e); cb[k] = (cb[k] || 0) + 1; });
+        o.v.forEach(function (e) { var k = _key(e); cl[k] = (cl[k] || 0) + 1; val[k] = e; });
+        // ours removed: take that many out of the server's list
+        Object.keys(cb).forEach(function (k) {
+          var n = (cb[k] || 0) - (cl[k] || 0);
+          for (var j = list.length - 1; j >= 0 && n > 0; j--) if (_key(list[j]) === k) { list.splice(j, 1); n--; }
+        });
+        // ours added: put them in, each after the element it follows here
+        o.v.forEach(function (e, idx) {
+          var k = _key(e);
+          if ((cl[k] || 0) - (cb[k] || 0) <= 0) return;
+          cl[k]--;
+          var at = list.length;
+          if (idx > 0) { var pk = _key(o.v[idx - 1]); for (var j = list.length - 1; j >= 0; j--) if (_key(list[j]) === pk) { at = j + 1; break; } }
+          else at = 0;
+          list.splice(at, 0, _clone(e));
+        });
+        return;
+      }
+      if (o.op === 'add' || o.op === 'ladd') {
+        if (!Array.isArray(list)) { if (list === undefined || list === null) list = node[last] = []; else return; }
+      } else if (!Array.isArray(list)) return;
+      if (o.op === 'add') {
+        var ex = list.findIndex(function (e) { return _isObj(e) && String(e.id) === String(o.v.id); });
+        if (ex >= 0) { list[ex] = _clone(o.v); return; }
+        var after = o.after == null ? -1 : list.findIndex(function (e) { return _isObj(e) && String(e.id) === String(o.after); });
+        if (o.after != null && after < 0) list.push(_clone(o.v)); else list.splice(after + 1, 0, _clone(o.v));
+      } else if (o.op === 'ladd') {
+        for (i = 0; i < (o.n || 1); i++) list.push(_clone(o.v));
+      } else if (o.op === 'lrem') {
+        var k = _key(o.v), n = o.n || 1;
+        for (i = list.length - 1; i >= 0 && n > 0; i--) if (_key(list[i]) === k) { list.splice(i, 1); n--; }
+      }
+    });
+    return root.v;
+  }
+  function _persistQueue() {
+    try {
+      var q = {};
+      Object.keys(queue).forEach(function (k) { if (queue[k].length) q[k] = queue[k]; });
+      if (Object.keys(q).length) localStorage.setItem(QKEY, JSON.stringify(q)); else localStorage.removeItem(QKEY);
+    } catch (e) { console.warn('[DB] pending changes not kept on this device:', e && e.message); }
+  }
+  function _settle(key, upto, err) {
+    waiters = waiters.filter(function (w) {
+      if (w.key !== key || w.seq > upto) return true;
+      if (err) w.reject(err); else w.resolve();
+      return false;
+    });
+  }
+  function _signedIn() { try { return !!(window.firebase && firebase.auth && firebase.auth().currentUser); } catch (e) { return false; } }
+  function _flush(key) {
+    if (!firestore || busy[key] || !queue[key] || !queue[key].length) return;
+    var batch = queue[key].slice(), upto = batch[batch.length - 1].seq;
+    var ops = [];
+    batch.forEach(function (b) { ops = ops.concat(b.ops); });
+    busy[key] = true;
+    var ref = firestore.collection('appData').doc(key), result;
+    var tx;
+    try {
+      tx = firestore.runTransaction(function (t) {
+        return t.get(ref).then(function (doc) {
+          var server = (doc.exists && doc.data().value !== undefined) ? doc.data().value : null;
+          var next = _apply(_clone(server), ops);
+          result = next;
+          if (server !== null && _eq(next, server)) return;
+          if (next === undefined || next === null) return;
+          t.set(ref, { value: _clone(next), updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+        });
+      });
+    } catch (e) { tx = Promise.reject(e); }
+    tx.then(function () {
+      busy[key] = false;
+      queue[key] = (queue[key] || []).filter(function (b) { return b.seq > upto; });
+      _persistQueue();
+      _settle(key, upto, null);
+      console.log('Firestore saved: ' + key);
+      if (queue[key].length) _flush(key);
+    }, function (err) {
+      busy[key] = false;
+      var code = String((err && (err.code || err.message)) || '');
+      console.error('Firestore write FAILED for ' + key + ':', err);
+      // refused for good (not allowed, bad data): drop it and say so - a
+      // write the old way would have failed the same
+      if ((/permission-denied/.test(code) && _signedIn()) || /invalid-argument|failed-precondition.*too large/i.test(code)) {
+        queue[key] = (queue[key] || []).filter(function (b) { return b.seq > upto; });
+        _persistQueue();
+        _settle(key, upto, err);
+        if (typeof showToast === 'function') showToast('❌ Firestore: ' + (err && err.message || err));
+        if (queue[key].length) _flush(key);
+        return;
+      }
+      clearTimeout(retryT[key]);                                 // offline, not signed in yet, contention
+      retryT[key] = setTimeout(function () { _flush(key); }, 5000);
+    });
+  }
+  // record this device's change; returns its sequence number
+  function _queueChange(key, clean) {
+    var b = base[key];
+    var ops = (b === undefined) ? [{ op: 'set', path: [], v: _clone(clean) }] : _diff(b, clean, [], []);
+    base[key] = _clone(clean);
+    var seq = ++seqN;
+    if (!ops.length) { setTimeout(function () { _settle(key, seq, null); }, 0); return seq; }
+    (queue[key] || (queue[key] = [])).push({ ops: ops, seq: seq });
+    _persistQueue();
+    _flush(key);
+    return seq;
+  }
+  // The copy a change is measured from is the last one the app was handed
+  // (a load, a fresh read, a realtime update) or saved itself. Changes of
+  // ours still on the way are not lost when a newer copy arrives without
+  // them: they stay in the queue and are applied on top of it.
+  function _setBase(key, v) {
+    if (v === undefined || v === null) return;
+    base[key] = _clone(v);
+  }
+  // changes left from an earlier session (no signal, app closed)
+  (function resume() {
+    try {
+      var q = JSON.parse(localStorage.getItem(QKEY) || 'null');
+      if (!q) return;
+      Object.keys(q).forEach(function (k) {
+        queue[k] = (q[k] || []).map(function (b) { return { ops: b.ops || [], seq: ++seqN }; });
+      });
+    } catch (e) {}
+    var go = function () { Object.keys(queue).forEach(_flush); };
+    setTimeout(go, 3000);
+    if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('online', go);
+    try { if (window.firebase && firebase.auth) firebase.auth().onAuthStateChanged(function (u) { if (u) setTimeout(go, 500); }); } catch (e) {}
+  })();
+
   // Debounce saves to avoid hammering Firestore
   function debouncedSave(key, data, delayMs) {
     if (saveTimers[key]) clearTimeout(saveTimers[key]);
@@ -45,18 +315,7 @@ var DB = (function() {
     }
     // Firestore rejects undefined values — strip them
     var clean = JSON.parse(JSON.stringify(data));
-    var fail = function(err) {
-      console.error('Firestore write FAILED for ' + key + ':', err);
-      if (typeof showToast === 'function') showToast('❌ Firestore: ' + (err && err.message || err));
-    };
-    // set() validates the payload synchronously and THROWS on bad data
-    // (e.g. nested arrays) instead of rejecting. Uncaught, that aborted
-    // whatever handler called save() halfway through its work.
-    try {
-      firestore.collection('appData').doc(key).set({ value: clean, updatedAt: firebase.firestore.FieldValue.serverTimestamp() })
-        .then(function() { console.log('Firestore saved: ' + key); })
-        .catch(fail);
-    } catch (err) { fail(err); }
+    return _queueChange(key, clean);
   }
 
   // Save: writes to localStorage immediately + Firestore debounced
@@ -77,10 +336,10 @@ var DB = (function() {
     cache[key] = clean;
     if (!firestore) return Promise.reject(new Error('offline-no-firestore'));
     if (_usersViaServer(key)) return _usersPatch(clean);
-    try {
-      return firestore.collection('appData').doc(key)
-        .set({ value: clean, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
-    } catch (err) { return Promise.reject(err); }
+    return new Promise(function (resolve, reject) {
+      var seq = _queueChange(key, clean);
+      waiters.push({ key: key, seq: seq, resolve: resolve, reject: reject });
+    });
   }
 
   // Load: tries cache first, then Firestore, falls back to localStorage
@@ -96,6 +355,7 @@ var DB = (function() {
     if (local) {
       try {
         cache[key] = JSON.parse(local);
+        if (base[key] === undefined) _setBase(key, cache[key]);
         callback(cache[key]);
       } catch(e) {
         callback(null);
@@ -113,6 +373,7 @@ var DB = (function() {
         if (doc.exists && doc.data().value !== undefined) {
           var firestoreData = doc.data().value;
           cache[key] = firestoreData;
+          _setBase(key, firestoreData);
           localStorage.setItem(key, JSON.stringify(firestoreData));
           callback(firestoreData);
         } else if (!local) {
@@ -150,6 +411,7 @@ var DB = (function() {
       if (doc.exists && doc.data().value !== undefined) {
         var data = doc.data().value;
         cache[key] = data;
+        _setBase(key, data);
         try { localStorage.setItem(key, JSON.stringify(data)); } catch(e) {}
         resolve(data);
       } else {
@@ -193,6 +455,7 @@ var DB = (function() {
           if (doc.exists && doc.data().value !== undefined) {
             var data = doc.data().value;
             cache[key] = data;
+            _setBase(key, data);
             try { localStorage.setItem(key, JSON.stringify(data)); } catch (e) {}
             resolve({ ok: true, exists: true, data: data });
           } else {
@@ -223,6 +486,7 @@ var DB = (function() {
     firestore.collection('appData').doc(key).onSnapshot(function(doc) {
       if (doc.exists && doc.data().value !== undefined) {
         var data = doc.data().value;
+        _setBase(key, data);
         cache[key] = data;
         localStorage.setItem(key, JSON.stringify(data));
         callback(data);
@@ -240,6 +504,8 @@ var DB = (function() {
     loadFresh: loadFresh,
     read: read,
     remove: remove,
-    listen: listen
+    listen: listen,
+    pending: function () { var n = 0; Object.keys(queue).forEach(function (k) { n += queue[k].length; }); return n; },
+    _diff: _diff, _apply: _apply
   };
 })();
