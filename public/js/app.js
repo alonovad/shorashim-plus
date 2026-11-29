@@ -9867,6 +9867,70 @@
     });
   }
 
+  // ── Draggable floating buttons: where they may stay ──
+  // The farms and quick-action buttons can be dragged anywhere. Their
+  // place used to be kept as left/top pixels of the window it was dragged
+  // in, so after a resize, another screen or a stray drag they landed on
+  // top of the map filter, the layer buttons or the + menu and covered
+  // them. Now the place is kept from the right/bottom corner (where they
+  // live by default), a drop onto another control is undone, and a button
+  // that ends up over another control or off screen goes back home.
+  var FAB_HOME = { fabFarms: { right: 16, bottom: 140 }, fabQuick: { right: 16, bottom: 82 } };
+  function fabOthers(fab) {
+    var sel = '#mfBtn, #tabMap .map-float-bar, #fabMain, #fabFarms, #fabQuick';
+    return Array.prototype.filter.call(document.querySelectorAll(sel), function(el) {
+      if (el === fab || el.contains(fab) || fab.contains(el)) return false;
+      var r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden';
+    });
+  }
+  function fabBlocked(fab) {
+    var r = fab.getBoundingClientRect();
+    if (!(r.width > 0)) return false;
+    if (r.left < 0 || r.top < 0 || r.right > window.innerWidth || r.bottom > window.innerHeight) return true;
+    return fabOthers(fab).some(function(el) {
+      var o = el.getBoundingClientRect(), pad = 4;
+      return !(r.right <= o.left + pad || r.left >= o.right - pad || r.bottom <= o.top + pad || r.top >= o.bottom - pad);
+    });
+  }
+  function fabPlace(fab, pos) {
+    fab.style.left = 'auto'; fab.style.top = 'auto';
+    fab.style.right = Math.max(0, pos.right) + 'px';
+    fab.style.bottom = Math.max(0, pos.bottom) + 'px';
+  }
+  function fabSaved(id) {
+    try {
+      var p = JSON.parse(localStorage.getItem('shorashim-' + (id === 'fabFarms' ? 'fab-farms' : 'fab-quick') + '-corner') || 'null');
+      return (p && isFinite(p.right) && isFinite(p.bottom)) ? p : null;
+    } catch (e) { return null; }
+  }
+  function fabSave(fab) {
+    var r = fab.getBoundingClientRect();
+    var pos = { right: Math.round(window.innerWidth - r.right), bottom: Math.round(window.innerHeight - r.bottom) };
+    try { localStorage.setItem('shorashim-' + (fab.id === 'fabFarms' ? 'fab-farms' : 'fab-quick') + '-corner', JSON.stringify(pos)); } catch (e) {}
+    return pos;
+  }
+  function fabHome(fab) {
+    fabPlace(fab, FAB_HOME[fab.id]);
+    try { localStorage.removeItem('shorashim-' + (fab.id === 'fabFarms' ? 'fab-farms' : 'fab-quick') + '-corner'); } catch (e) {}
+  }
+  // Put both buttons where they belong: the saved place if it is clear,
+  // else home.
+  function fabSettle() {
+    ['fabFarms', 'fabQuick'].forEach(function(id) {
+      var fab = document.getElementById(id); if (!fab || fab.classList.contains('dragging')) return;
+      var p = fabSaved(id);
+      fabPlace(fab, p || FAB_HOME[id]);
+      if (p && fabBlocked(fab)) fabHome(fab);
+    });
+  }
+  // the old left/top places are what put the buttons on the controls
+  try { localStorage.removeItem('shorashim-fab-farms-pos'); localStorage.removeItem('shorashim-fab-quick-pos'); } catch (e) {}
+  var _fabSettleT = null;
+  window.addEventListener('resize', function() { clearTimeout(_fabSettleT); _fabSettleT = setTimeout(fabSettle, 200); });
+  setTimeout(fabSettle, 1500);
+  setTimeout(fabSettle, 5000);
+
   // ══════════════════════════════════
   // ── DRAGGABLE FARMS FAB ──
   // ══════════════════════════════════
@@ -9878,14 +9942,9 @@
     var wasDragged = false;
     var startX, startY, startLeft, startTop;
     
-    // Load saved position
-    var savedPos = JSON.parse(localStorage.getItem('shorashim-fab-farms-pos') || 'null');
-    if (savedPos) {
-      fab.style.right = 'auto';
-      fab.style.left = Math.min(savedPos.left, window.innerWidth - 60) + 'px';
-      fab.style.top = Math.min(savedPos.top, window.innerHeight - 40) + 'px';
-      fab.style.bottom = 'auto';
-    }
+    var savedPos = fabSaved('fabFarms');
+    if (savedPos) fabPlace(fab, savedPos);
+    var dragFrom = null;
 
     function onStart(clientX, clientY) {
       isDragging = true;
@@ -9895,6 +9954,7 @@
       startY = clientY;
       startLeft = rect.left;
       startTop = rect.top;
+      dragFrom = { right: window.innerWidth - rect.right, bottom: window.innerHeight - rect.bottom };
       fab.classList.add('dragging');
     }
 
@@ -9915,11 +9975,10 @@
       if (!isDragging) return;
       isDragging = false;
       fab.classList.remove('dragging');
-      // Save position
-      localStorage.setItem('shorashim-fab-farms-pos', JSON.stringify({
-        left: fab.getBoundingClientRect().left,
-        top: fab.getBoundingClientRect().top
-      }));
+      if (!wasDragged) return;
+      // dropped on another control: back to where it was
+      if (fabBlocked(fab)) { if (dragFrom) fabPlace(fab, dragFrom); if (fabBlocked(fab)) fabHome(fab); return; }
+      fabSave(fab);
     }
 
     // Mouse events
@@ -10744,17 +10803,18 @@
     var wasDragged = false;
     var startX, startY, startLeft, startTop;
     
-    var savedPos = JSON.parse(localStorage.getItem('shorashim-fab-quick-pos') || 'null');
-    if (savedPos) {
-      fab.style.right = 'auto';
-      fab.style.bottom = 'auto';
-      fab.style.left = Math.min(savedPos.left, window.innerWidth - 60) + 'px';
-      fab.style.top = Math.min(savedPos.top, window.innerHeight - 60) + 'px';
-    }
+    var savedPos = fabSaved('fabQuick');
+    if (savedPos) fabPlace(fab, savedPos);
+    var dragFrom = null;
 
-    function onStart(cx, cy) { isDragging = true; wasDragged = false; var r = fab.getBoundingClientRect(); startX = cx; startY = cy; startLeft = r.left; startTop = r.top; fab.classList.add('dragging'); }
+    function onStart(cx, cy) { isDragging = true; wasDragged = false; var r = fab.getBoundingClientRect(); startX = cx; startY = cy; startLeft = r.left; startTop = r.top; dragFrom = { right: window.innerWidth - r.right, bottom: window.innerHeight - r.bottom }; fab.classList.add('dragging'); }
     function onMove(cx, cy) { if (!isDragging) return; var dx = cx - startX, dy = cy - startY; if (Math.abs(dx) > 5 || Math.abs(dy) > 5) wasDragged = true; fab.style.left = Math.max(0, Math.min(window.innerWidth - fab.offsetWidth, startLeft + dx)) + 'px'; fab.style.top = Math.max(0, Math.min(window.innerHeight - fab.offsetHeight, startTop + dy)) + 'px'; fab.style.right = 'auto'; fab.style.bottom = 'auto'; }
-    function onEnd() { if (!isDragging) return; isDragging = false; fab.classList.remove('dragging'); localStorage.setItem('shorashim-fab-quick-pos', JSON.stringify({ left: fab.getBoundingClientRect().left, top: fab.getBoundingClientRect().top })); }
+    function onEnd() {
+      if (!isDragging) return; isDragging = false; fab.classList.remove('dragging');
+      if (!wasDragged) return;
+      if (fabBlocked(fab)) { if (dragFrom) fabPlace(fab, dragFrom); if (fabBlocked(fab)) fabHome(fab); return; }
+      fabSave(fab);
+    }
 
     fab.addEventListener('mousedown', function(e) { e.preventDefault(); onStart(e.clientX, e.clientY); });
     document.addEventListener('mousemove', function(e) { onMove(e.clientX, e.clientY); });
