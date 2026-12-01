@@ -451,8 +451,35 @@ var AgriPlan = (function () {
       // printed in that farm's spray log (יומן ריסוסים). Not signed: turning
       // it on or off does not send the farm back for approval.
       inLog: (p.inLog && typeof p.inLog === 'object') ? p.inLog : {},
+      // Equivalent products per material, printed beside its name:
+      // { 'פאסטר': { alt: 'ברנר / בסטון / גלובוס', eq: true } } ->
+      // "פאסטר / ברנר / בסטון / גלובוס או חומר מקביל". Quantities, units and
+      // the order stay keyed by the material's own name.
+      alts: normAlts(p.alts),
       rows: Array.isArray(p.rows) ? p.rows.map(normRow) : []
     };
+  }
+  function normAlts(a) {
+    var out = {};
+    if (a && typeof a === 'object') Object.keys(a).forEach(function (k) {
+      var v = a[k] || {}, alt = String(v.alt || '').split('/').map(function (x) { return x.trim(); }).filter(Boolean).join(' / ');
+      if (k && (alt || v.eq)) out[k] = { alt: alt, eq: !!v.eq };
+    });
+    return out;
+  }
+  // The material as printed: its name, its equivalents, "or equivalent".
+  // Without a plan, the first plan this season that lists equivalents.
+  function matAlt(nm, pl) {
+    if (pl && pl.alts && pl.alts[nm]) return pl.alts[nm];
+    if (pl) return null;
+    var hit = null;
+    (S && S.plans || []).some(function (x) { if (x.alts && x.alts[nm]) { hit = x.alts[nm]; return true; } return false; });
+    return hit;
+  }
+  function matLabel(nm, pl) {
+    var a = matAlt(nm, pl);
+    if (!a) return nm;
+    return nm + (a.alt ? ' / ' + a.alt : '') + (a.eq ? ' ' + tt('או חומר מקביל', 'หรือสารเทียบเท่า', 'أو مادة مكافئة') : '');
   }
 
   // ── Approval (per farm) ──
@@ -1002,7 +1029,7 @@ var AgriPlan = (function () {
       .forEach(function (p) {
         var t = totals(p);
         var mats = Object.keys(t.byMat).map(function (nm) {
-          return esc(nm) + ' ' + fmtQtyS(t.byMat[nm], U(nm, p));
+          return esc(matLabel(nm, p)) + ' ' + fmtQtyS(t.byMat[nm], U(nm, p));
         }).join(' \u00b7 ');
         var mine = canEdit(p);
         body += '<div class="ap-card" style="cursor:pointer;' + (mine ? '' : 'opacity:.88;') +
@@ -1206,7 +1233,7 @@ var AgriPlan = (function () {
       var todo = Object.keys(ops).map(function (k) {
         var o = ops[k];
         var mm = Object.keys(o.mats || {}).sort().map(function (nm) {
-          return '<span class="ap-gm">' + esc(nm) + ' <b>' + fmtQtyS(o.mats[nm], U(nm, p)) + '</b></span>';
+          return '<span class="ap-gm">' + esc(matLabel(nm, p)) + ' <b>' + fmtQtyS(o.mats[nm], U(nm, p)) + '</b></span>';
         }).join('');
         return mm ? '<div class="ap-gop"><span class="ap-gopn">' + esc(opLabel(o.method, o.round)) + '</span>' + mm + '</div>' : '';
       }).join('');
@@ -1257,7 +1284,7 @@ var AgriPlan = (function () {
 
     var totHtml = '';
     Object.keys(t.byMat).sort().forEach(function (nm) {
-      totHtml += '<div class="ap-tot"><span>' + esc(nm) + '</span><strong>' +
+      totHtml += '<div class="ap-tot"><span>' + esc(matLabel(nm, p)) + '</span><strong>' +
         fmtQty(t.byMat[nm], U(nm, p)) +
         (t.price[nm] ? ' \u00b7 ' + money(t.byMat[nm] * t.price[nm]) : '') + '</strong></div>';
     });
@@ -1271,7 +1298,7 @@ var AgriPlan = (function () {
       var lines = Object.keys(ops).map(function (k) {
         var o = ops[k];
         var mm = Object.keys(o.mats).sort().map(function (nm) {
-          return esc(nm) + ' ' + fmtQtyS(o.mats[nm], U(nm, p));
+          return esc(matLabel(nm, p)) + ' ' + fmtQtyS(o.mats[nm], U(nm, p));
         }).join(' · ');
         if (!mm) return '';
         return '<div style="font-size:.8rem;margin-top:2px;"><b>' + esc(opLabel(o.method, o.round)) + '</b> ' +
@@ -1559,7 +1586,7 @@ var AgriPlan = (function () {
           it.rows.map(function (r) {
             var pl = r.plotId ? plotById(r.plotId) : null;
             var mats = (r.materials || []).filter(function (m) { return m && m.name; }).map(function (m) {
-              return esc(m.name) + ' ' + esc(doseText(m, p, r.method)) + ' (' + fmtQty(rowMaterialL(r, m), U(m.name, p)) + ')';
+              return esc(matLabel(m.name, p)) + ' ' + esc(doseText(m, p, r.method)) + ' (' + fmtQty(rowMaterialL(r, m), U(m.name, p)) + ')';
             }).join('<br>');
             return '<tr><td>' + esc(methodLabel(r.method)) + '</td><td>' + esc(pl ? pl.name : tt('כלל המשק', 'ทั้งฟาร์ม', 'كل المزرعة')) + '</td>' +
               '<td>' + (Number(r.trees) || 0).toLocaleString() + ' ' + qtyWord(r.method) + '</td><td>' + (mats || '-') + '</td>' +
@@ -1780,7 +1807,7 @@ var AgriPlan = (function () {
             (o.water ? ' · ' + n1(o.water).toLocaleString() + ' ' + tt('ליטר מים / תמיסה', 'ลิตรน้ำ', 'لتر ماء') : '') + '</span>' +
         '</div>';
       Object.keys(o.mats).sort().forEach(function (nm) {
-        html += '<div class="ap-fc-mat"><span>' + esc(nm) + ' <span class="ap-fc-sub">(' + esc(o.dose[nm]) + ')</span></span>' +
+        html += '<div class="ap-fc-mat"><span>' + esc(matLabel(nm, p)) + ' <span class="ap-fc-sub">(' + esc(o.dose[nm]) + ')</span></span>' +
           '<strong>' + fmtQty(o.mats[nm], U(nm, p)) + '</strong></div>';
       });
       html += '<div class="ap-fc-plots">' + o.rows.map(function (r) {
@@ -1834,6 +1861,7 @@ var AgriPlan = (function () {
           tt('חומר', 'สาร', 'مادة') + '" ' +
           'oninput="AgriPlan._setMat(' + pid + ',' + i + ',' + mi + ',\'name\',this.value)">' +
           '<button type="button" class="ap-mat-pick" title="' + tt('כל החומרים', 'สารทั้งหมด', 'كل المواد') + '" onclick="AgriPlan._pickMat(' + pid + ',' + i + ',' + mi + ')">☰</button>' +
+          '<button type="button" class="ap-mat-pick" title="' + tt('חומרים מקבילים', 'สารเทียบเท่า', 'مواد مكافئة') + '" onclick="AgriPlan._altMat(' + pid + ',' + i + ',' + mi + ')">≈</button>' +
           (function () { var un = U(m.name, p); return '<select class="ap-unit" title="' + tt('יחידה: נוזל (ליטר) או אבקה/גרגרים (ק״ג / גרם)', 'หน่วย', 'الوحدة') + '" onchange="AgriPlan._setUnit(' + pid + ',' + i + ',' + mi + ',this.value)">' +
             [['L', tt('ליטר', 'ลิตร', 'لتر')], ['kg', tt('ק״ג', 'กก.', 'كغ')], ['g', tt('גרם', 'กรัม', 'غرام')]].map(function (o) {
               return '<option value="' + o[0] + '"' + (o[0] === un ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>'; })() + '</span>' +
@@ -1854,6 +1882,7 @@ var AgriPlan = (function () {
           'onclick="AgriPlan._delMat(' + pid + ',' + i + ',' + mi + ')">\u2715</button>' +
         '<div style="grid-column:1/-1;font-size:.74rem;color:var(--primary,#2d6a4f);font-weight:700;">' +
           '\u2192 ' + fmtQty(litres, U(m.name, p)) + ' ' + tt('לחלקה', 'ต่อแปลง', 'للقطعة') +
+          (m.name && matAlt(m.name, p) ? ' <span style="font-weight:600;color:var(--text-muted,#777);">\u00b7 \u2248 ' + esc(matLabel(m.name, p)) + '</span>' : '') +
           '</div>' +
       '</div>';
     });
@@ -3521,6 +3550,42 @@ var AgriPlan = (function () {
   // OPERATION across the farms you tick. It used to go onto every row of
   // the farm, so a drench material landed inside the spray rows. Now it
   // targets one existing operation, or opens a separate new one.
+  function setAlt(p, name, alt, eq) {
+    name = String(name || '').trim(); if (!name) return;
+    if (!p.alts) p.alts = {};
+    var a = normAlts({ x: { alt: alt, eq: eq } }).x;
+    if (a) p.alts[name] = a; else delete p.alts[name];
+  }
+  // ≈ next to a material: its equivalents for this plan, typed once and
+  // printed wherever the material is named.
+  function _altMat(pid, i, mi) {
+    var p = editable(pid); if (!p) return;
+    var m = p.rows[i] && p.rows[i].materials[mi];
+    if (!m || !String(m.name || '').trim()) { toast('⚠️ ' + tt('רשום קודם את שם החומר', 'ใส่ชื่อสารก่อน', 'أدخل اسم المادة أولاً')); return; }
+    var host = document.getElementById('apPicker'); if (!host) return;
+    var a = (p.alts || {})[m.name] || { alt: '', eq: false };
+    host.innerHTML = '<div class="ap-card" style="border:1.5px solid var(--primary,#2d6a4f);">' +
+      '<div style="font-weight:800;margin-bottom:6px;">≈ ' + tt('חומרים מקבילים ל', 'สารเทียบเท่าของ ', 'مواد مكافئة لـ ') + '"' + esc(m.name) + '"</div>' +
+      '<div class="ap-lbl">' + tt('שמות מקבילים, מופרדים ב-/', 'ชื่อเทียบเท่า คั่นด้วย /', 'أسماء مكافئة مفصولة بـ /') + '</div>' +
+      '<input class="ap-in" id="apAltIn" style="width:100%;" value="' + esc(a.alt) + '" placeholder="' + esc(tt('ברנר / בסטון / גלובוס', 'ชื่ออื่น', 'أسماء أخرى')) + '">' +
+      '<label style="display:flex;gap:6px;align-items:center;font-size:.85rem;margin-top:8px;"><input type="checkbox" id="apAltEq"' + (a.eq ? ' checked' : '') + '> ' +
+        tt('הוסף "או חומר מקביל"', 'เพิ่ม "หรือสารเทียบเท่า"', 'أضف "أو مادة مكافئة"') + '</label>' +
+      '<div style="font-size:.76rem;color:var(--text-muted,#888);margin-top:6px;">' +
+        tt('יודפס בכל מקום שהחומר מופיע בתוכנית. הכמויות וההזמנה נשארות לפי שם החומר.', 'จะพิมพ์ทุกที่ที่มีสาร', 'سيُطبع أينما ظهرت المادة') + '</div>' +
+      '<div style="display:flex;gap:6px;margin-top:8px;">' +
+        '<button class="ap-btn" onclick="AgriPlan._altSave(' + pid + ',' + i + ',' + mi + ')">✓ ' + tt('שמור', 'บันทึก', 'حفظ') + '</button>' +
+        '<button class="ap-btn ghost" onclick="AgriPlan._cancelSeed()">' + tt('ביטול', 'ยกเลิก', 'إلغاء') + '</button></div></div>';
+    host.scrollIntoView({ block: 'nearest' });
+    var inp = document.getElementById('apAltIn'); if (inp) inp.focus();
+  }
+  function _altSave(pid, i, mi) {
+    var p = editable(pid); if (!p) return;
+    var m = p.rows[i] && p.rows[i].materials[mi]; if (!m) return;
+    setAlt(p, m.name, (document.getElementById('apAltIn') || {}).value || '', !!(document.getElementById('apAltEq') || {}).checked);
+    save();
+    showPlan(pid);
+  }
+
   function bulkMaterial(pid) {
     var p = editable(pid);
     if (!p) return;
@@ -3579,6 +3644,12 @@ var AgriPlan = (function () {
             '<input class="ap-in" id="apBulkVal" type="number" step="any"></div>' +
           '<div><div class="ap-lbl">₪ ' + tt('לליטר', 'ต่อลิตร', 'لكل لتر') + '</div>' +
             '<input class="ap-in" id="apBulkPrice" type="number" step="any"></div>' +
+        '</div>' +
+        '<div class="ap-rowgrid" style="grid-template-columns:1.4fr 1fr;margin-top:6px;align-items:end;">' +
+          '<div><div class="ap-lbl">' + tt('חומרים מקבילים (מופרדים ב-/)', 'สารเทียบเท่า (คั่นด้วย /)', 'مواد مكافئة (مفصولة بـ /)') + '</div>' +
+            '<input class="ap-in" id="apBulkAlt" placeholder="' + esc(tt('ברנר / בסטון / גלובוס', 'ชื่ออื่น', 'أسماء أخرى')) + '"></div>' +
+          '<label style="display:flex;gap:6px;align-items:center;font-size:.82rem;padding-bottom:8px;"><input type="checkbox" id="apBulkEq"> ' +
+            tt('הוסף "או חומר מקביל"', 'เพิ่ม "หรือสารเทียบเท่า"', 'أضف "أو مادة مكافئة"') + '</label>' +
         '</div>' +
         '<div class="ap-lbl" style="margin-top:8px;">' +
           tt('רק בחלקות מענף / גידול:', 'เฉพาะสาขา/พืช:', 'فقط في الفرع/المحصول:') + '</div>' +
@@ -3658,6 +3729,9 @@ var AgriPlan = (function () {
       toast('⚠️ ' + tt('חסר שם חומר או ערך', 'ขาดชื่อหรือค่า', 'الاسم أو القيمة ناقص'));
       return;
     }
+    var altIn = String((document.getElementById('apBulkAlt') || {}).value || '').trim();
+    var eqIn = !!(document.getElementById('apBulkEq') || {}).checked;
+    if (altIn || eqIn) setAlt(p, name, altIn, eqIn);
     var want = {};
     Array.prototype.forEach.call(document.querySelectorAll('.apBulkFarm'), function (c) {
       if (c.checked) want[c.value] = true;
@@ -4026,7 +4100,7 @@ var AgriPlan = (function () {
 
     var totRows = '';
     Object.keys(t.byMat).sort().forEach(function (nm) {
-      totRows += '<tr><td>' + esc(nm) + '</td><td><b>' + fmtQty(t.byMat[nm], U(nm, p)) + '</b></td>' +
+      totRows += '<tr><td>' + esc(matLabel(nm, p)) + '</td><td><b>' + fmtQty(t.byMat[nm], U(nm, p)) + '</b></td>' +
         (o.prices ?
           '<td>' + (t.price[nm] ? money(t.price[nm]) : '-') + '</td>' +
           '<td>' + (t.price[nm] ? money(t.byMat[nm] * t.price[nm]) : '-') + '</td>' : '') +
@@ -4044,7 +4118,7 @@ var AgriPlan = (function () {
         '<div style="display:flex;flex-wrap:wrap;gap:8px;">' +
         buyNames.map(function (nm) {
           return '<div style="flex:0 1 auto;min-width:130px;background:#fff;border:1.5px solid #c9b458;border-radius:8px;padding:5px 12px;">' +
-            '<div style="font-size:.82rem;font-weight:700;color:#37474f;">' + esc(nm) + '</div>' +
+            '<div style="font-size:.82rem;font-weight:700;color:#37474f;">' + esc(matLabel(nm, p)) + '</div>' +
             '<div style="font-size:1.35rem;font-weight:900;color:#b71c1c;line-height:1.2;">' + fmtQty(t.byMat[nm], U(nm, p)) + '</div></div>';
         }).join('') + '</div></div>';
 
@@ -4066,7 +4140,7 @@ var AgriPlan = (function () {
         if (!names.length) return '';
         return '<tr><td colspan="2" class="op">' + esc(opLabel(op.method, op.round)) + '</td></tr>' +
           names.map(function (nm) {
-            return '<tr><td>' + esc(nm) + '</td><td><b>' + fmtQty(op.mats[nm], U(nm, p)) + '</b></td></tr>';
+            return '<tr><td>' + esc(matLabel(nm, p)) + '</td><td><b>' + fmtQty(op.mats[nm], U(nm, p)) + '</b></td></tr>';
           }).join('') + loads;
       }).join('');
       if (!body) return;
@@ -4228,12 +4302,12 @@ var AgriPlan = (function () {
       var solL = rowCarrierL(r);
       var line = '<div><span class="px-op">' + esc(opLabel(r.method, r.round)) + '</span> · <span class="px-t">' +
         (Number(r.trees) || 0).toLocaleString() + ' ' + qtyWord(r.method) + (r.method === 'spot' ? ' · ⭕ ' + n1(sprayedDunam(r)) + ' ' + tt('ד\' מרוסס', 'ไร่ที่พ่น', 'دونم مرشوش') : '') + '</span>';
-      if (mats.length) line += '<br>' + mats.map(function (m) { return esc(m.name) + ' <b>' + fmtQty(rowMaterialL(r, m), U(m.name)) + '</b>'; }).join(' · ');
+      if (mats.length) line += '<br>' + mats.map(function (m) { return esc(matLabel(m.name)) + ' <b>' + fmtQty(rowMaterialL(r, m), U(m.name)) + '</b>'; }).join(' · ');
       if (r.start || r.timing) line += ' · <span class="px-t">' + esc([startText(r), r.timing].filter(Boolean).join(' · ')) + '</span>';
       if (r.method === 'drench' && r.container > 0 && solL > 0) {
         var nb = Math.ceil(solL / r.container);
         line += '<br>' + tt('תמיסה', 'สารละลาย', 'محلول') + ' ' + n1(solL).toLocaleString() + ' ' + lt + ' · 🪣 ' + r.container + ' ' + lt + ' → <b>' + nb + ' ' + tt('דליים', 'ถัง', 'دلاء') + '</b>' +
-          (mats.length ? '<br>' + tt('לדלי', 'ต่อถัง', 'لكل دلو') + ': ' + mats.map(function (m) { return esc(m.name) + ' <b>' + fmtSmall(r.container * (rowMaterialL(r, m) / solL), U(m.name)) + '</b>'; }).join(' · ') : '');
+          (mats.length ? '<br>' + tt('לדלי', 'ต่อถัง', 'لكل دلو') + ': ' + mats.map(function (m) { return esc(matLabel(m.name)) + ' <b>' + fmtSmall(r.container * (rowMaterialL(r, m) / solL), U(m.name)) + '</b>'; }).join(' · ') : '');
         out[pl.id] = (out[pl.id] || '') + line + '</div>';
         return;
       }
@@ -4244,7 +4318,7 @@ var AgriPlan = (function () {
           var fills = Math.ceil(solL / sp.capacityL);
           var per = mats.map(function (m) {
             var q = sp.capacityL * (rowMaterialL(r, m) / solL);
-            return esc(m.name) + ' <b>' + fmtSmall(q, U(m.name)) + '</b>';
+            return esc(matLabel(m.name)) + ' <b>' + fmtSmall(q, U(m.name)) + '</b>';
           }).join(' · ');
           line += ' · 🚜 ' + esc(sp.name) + ' ' + sp.capacityL.toLocaleString() + ' ' + lt + ' → <b>' + fills + ' ' +
             (fills === 1 ? tt('מילוי', 'ถัง', 'تعبئة') : tt('מילויים', 'ถัง', 'تعبئات')) + '</b>' +
@@ -4270,7 +4344,7 @@ var AgriPlan = (function () {
       var nb = Math.ceil(solL / op.container);
       var perB = Object.keys(op.mats).sort().map(function (nm) {
         var q = op.container * (op.mats[nm] / solL);
-        return esc(nm) + ' ' + fmtSmall(q, U(nm));
+        return esc(matLabel(nm)) + ' ' + fmtSmall(q, U(nm));
       }).join(' · ');
       return '<tr><td colspan="2" class="loads">' + tt('תמיסה', 'สารละลาย', 'محلول') + ': <b>' + n1(solL).toLocaleString() + ' ' + ltb + '</b><br>🪣 ' +
         tt('דלי', 'ถัง', 'دلو') + ' ' + op.container + ' ' + ltb + ' → <b>' + nb + ' ' + tt('דליים', 'ถัง', 'دلاء') + '</b>' +
@@ -4288,7 +4362,7 @@ var AgriPlan = (function () {
       var fills = Math.ceil(solL / sp.capacityL);
       var per = names.map(function (nm) {
         var q = sp.capacityL * (op.mats[nm] / solL);
-        return esc(nm) + ' ' + (q < 10 ? Math.round(q * 100) / 100 : n1(q)) + ' ' + lt;
+        return esc(matLabel(nm)) + ' ' + (q < 10 ? Math.round(q * 100) / 100 : n1(q)) + ' ' + lt;
       }).join(' · ');
       return '<b>' + esc(sp.name) + '</b>' + (sp.kindLabel ? ' · ' + esc(sp.kindLabel) : '') + ' · ' +
         sp.capacityL.toLocaleString() + ' ' + lt + ' → <b>' + fills + ' ' +
@@ -4459,7 +4533,7 @@ var AgriPlan = (function () {
       '</tr></thead><tbody>' +
       sum.names.map(function (nm, i) {
         var it = sum.map[nm];
-        return '<tr><td class="c">' + (i + 1) + '</td><td><b>' + esc(nm) + '</b></td>' +
+        return '<tr><td class="c">' + (i + 1) + '</td><td><b>' + esc(matLabel(nm)) + '</b></td>' +
           '<td>' + esc(it.uses.join(', ')) + '</td>' +
           '<td class="c qty">' + fmtQty(it.L, U(nm)) + '</td>' +
           '<td class="fill"></td><td class="fill"></td><td class="fill"></td></tr>';
@@ -4527,7 +4601,7 @@ var AgriPlan = (function () {
             var sm = matSummary(byFarm[fid]);
             return '<div class="farm"><h3>' + farmLabel(fid) + '</h3>' +
               '<table class="mini"><tbody>' + sm.names.map(function (nm) {
-                return '<tr><td>' + esc(nm) + '</td><td class="c qty">' + fmtQty(sm.map[nm].L, U(nm)) + '</td></tr>';
+                return '<tr><td>' + esc(matLabel(nm, p)) + '</td><td class="c qty">' + fmtQty(sm.map[nm].L, U(nm)) + '</td></tr>';
               }).join('') + '</tbody></table></div>';
           }).join('');
       }
@@ -5233,6 +5307,8 @@ var AgriPlan = (function () {
     _bsApply: _bsApply,
     _tplSave: _tplSave,
     _tplDel: _tplDel,
-    _pickMat: _pickMat
+    _pickMat: _pickMat,
+    _altMat: _altMat,
+    _altSave: _altSave
   };
 })();
