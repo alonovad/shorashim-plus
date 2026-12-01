@@ -59,7 +59,7 @@ service cloud.firestore {
       // (shorashim-prices-ops) are commercial data: operator+ only, so a
       // worker cannot read what suppliers charge or what a crew costs.
       allow read: if isSignedIn() &&
-                     ((!docId.matches('shorashim-prices-.*') && !docId.matches('shorashim-cashflow-.*') && !docId.matches('shorashim-shipments-.*') && docId != 'shorashim-load-guard') || isOperatorOrAbove());
+                     ((!docId.matches('shorashim-prices-.*') && !docId.matches('shorashim-cashflow-.*') && !docId.matches('shorashim-scout-plan-.*') && !docId.matches('shorashim-shipments-.*') && docId != 'shorashim-load-guard') || isOperatorOrAbove());
 
       // shorashim-users: admin writes it directly. Everyone else's changes
       // (own profile fields; leave balances / schedules for operators) go
@@ -146,6 +146,12 @@ service cloud.firestore {
       // literal list so a new season needs no rules deploy.
       allow write: if (isOperatorOrAbove() &&
                       docId.matches('shorashim-pest-monitor-[0-9]{4}')) && canWrite();
+
+      // Operator+: pest-scouting season plan and pricing, one document per
+      // season start year (shorashim-scout-plan-2026 = Sep 2026–Aug 2027).
+      // scoutplan.js — commercial pricing, so also read-restricted above.
+      allow write: if (isOperatorOrAbove() &&
+                      docId.matches('shorashim-scout-plan-[0-9]{4}')) && canWrite();
 
       // Operator+: one treatment-plan document per growing year
       // (shorashim-agri-plan-2026, -2027, ...). Same prefix trick as

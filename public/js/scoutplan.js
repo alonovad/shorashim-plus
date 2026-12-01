@@ -1,0 +1,639 @@
+/* scoutplan.js — pest-scouting season planner and per-dunam pricing (Dec 2026)
+ *
+ * Plans a pest scout's season across crops and prices it as a closed price:
+ *   sampling key      = per crop: dunams one sample point stands for (two trees
+ *                       checked speak for the block around them), minutes per
+ *                       point (check + walk to the next), targeted points per
+ *                       visit at known hot spots, plants checked per point
+ *   points per visit  = ⌈area ÷ dunams per point⌉ (random) + targeted points
+ *   hours per visit   = fixed hours (travel, report) + points × minutes ÷ 60
+ *   ₪ per dunam/visit = hours per visit × hourly cost × (1 + margin) ÷ area
+ *   closed price      = season hours × hourly cost × (1 + margin)
+ *
+ * Each crop row has a crop period (start → harvest start), set by two dates
+ * or by its length in days, and a list of sub-bars ("פסים") under it: named,
+ * added and removed freely. A sub-bar is either tied to the crop period
+ * (auto) or has its own dates, and is either priced (₪ — a monitoring window
+ * the scout is paid for) or a note shown on the chart only. While several
+ * priced sub-bars are active in one week the visit is shared and runs longer
+ * by the `ovl` factor (dates: lesser date moth Apr–Jun + spider mite May–Jul).
+ * Auto sub-bar windows per crop model:
+ *   field  — planting + `pre` days → harvest start + `post`
+ *   vine   — 15 cm shoots → harvest start + `post`
+ *   win    — flowering → end of harvest (orchards such as mango)
+ *   dates  — the crop period itself
+ * The weekly load chart is compared with one scout's capacity
+ * (hours per day × days per week) to say how many scouts the peak needs.
+ * Crop types beyond the built-in ones are added in the screen and kept with
+ * the plan (custom).
+ *
+ * DATA  appData/shorashim-scout-plan-YYYY (operator+ reads and writes;
+ *       YYYY = the season's start year, season = 1 Sep YYYY – 31 Aug YYYY+1)
+ *   { params: {rate, fix, mg, hpd, pre, post, ovl, dps},
+ *     custom: [{ k, name, m, dpp, min, hot, plants, cyc, pests }],
+ *     rows: [{ id, t, label, on, area, dpp, min, hot, plants, vpw, plant, harv, start, end, cs, ce,
+ *              subs: [{ id, name, auto, pr, s, e }] }] }
+ *   crop period keys per model: field plant→harv, vine start→harv, win start→end, dates cs→ce
+ */
+var ScoutPlan = (function () {
+  'use strict';
+
+  var KEY_PREFIX = 'shorashim-scout-plan-';
+  var DAY = 864e5, NW = 52, SPAN = NW * 7;
+  var COL = { date: '#b8661a', field: '#3e7b3a', vine: '#7a3d7e', mango: '#d9822b' };
+  var MODEL_G = { field: 'field', vine: 'vine', win: 'mango', dates: 'date' };
+  var SPANK = { field: ['plant', 'harv'], vine: ['start', 'harv'], win: ['start', 'end'], dates: ['cs', 'ce'] };
+  var CUSTOM = [];
+  var ui = { y: seasonOf(new Date()), data: null, dirty: false, addT: 'potato', open: {}, cf: null };
+
+  function tt(he, th, ar) {
+    var lang = (typeof currentLang !== 'undefined') ? currentLang : 'he';
+    if (lang === 'th') return th || he;
+    if (lang === 'ar') return ar || he;
+    return he;
+  }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function toast(m) { if (typeof showToast === 'function') showToast(m); }
+  function role() { return (window.currentUser || {}).role; }
+  function isMgr() { return role() === 'admin' || role() === 'operator'; }
+  function money(n) { return '₪' + Math.round(Number(n) || 0).toLocaleString('he-IL'); }
+  function num(n, d) { return (Number(n) || 0).toLocaleString('he-IL', { maximumFractionDigits: d == null ? 1 : d }); }
+  function seasonOf(d) { return d.getMonth() >= 8 ? d.getFullYear() : d.getFullYear() - 1; }
+  function S0() { return Date.UTC(ui.y, 8, 1); }
+  function off(iso) { var t = Date.parse(iso); return isNaN(t) ? 0 : Math.round((t - S0()) / DAY); }
+  function toIso(d) { return new Date(S0() + d * DAY).toISOString().slice(0, 10); }
+  function dm(d) { var t = new Date(S0() + d * DAY); return t.getUTCDate() + '.' + (t.getUTCMonth() + 1); }
+  function iso(y, m, d) { return y + '-' + (m < 10 ? '0' : '') + m + '-' + (d < 10 ? '0' : '') + d; }
+  function addDays(s, n) { var t = Date.parse(s); return isNaN(t) ? s : new Date(t + (Number(n) || 0) * DAY).toISOString().slice(0, 10); }
+  function uid() { return Date.now() + Math.floor(Math.random() * 100000); }
+
+  // Crop types. `m` is the window model; dpp/min/hot/plants are the default sampling key.
+  function types() {
+    var T = {
+      date:    { m: 'dates', dpp: 10, min: 13, hot: 2, plants: 2, name: tt('תמר מג׳הול', 'อินทผลัม เมดจูล', 'تمر مجهول'), pests: tt('עש התמר הקטן, אקרית קורים', 'มอดอินทผลัมเล็ก, ไรแมงมุม', 'عثة التمر الصغرى، العنكبوت الأحمر') },
+      vine:    { m: 'vine',  dpp: 4, min: 15, hot: 2, plants: 5, cyc: 76, name: tt('ענבים', 'องุ่น', 'عنب'), pests: tt('עש האשכולות, אקריות, תריפסים, כנימות קמחיות', 'หนอนพวงองุ่น, ไร, เพลี้ยไฟ, เพลี้ยแป้ง', 'عثة العنقود، أكاروسات، تريبس، بق دقيقي') },
+      mango:   { m: 'win',   dpp: 5, min: 16, hot: 2, plants: 2, cyc: 180, name: tt('מנגו', 'มะม่วง', 'مانجو'), pests: tt('תריפסים, כנימות, זבוב הפירות', 'เพลี้ยไฟ, เพลี้ย, แมลงวันผลไม้', 'تريبس، حشرات قشرية، ذبابة الفاكهة') },
+      pumpkin: { m: 'field', dpp: 5, min: 12, hot: 2, plants: 10, cyc: 100, name: tt('דלעת', 'ฟักทอง', 'قرع'), pests: tt('כנימת עש הטבק, כנימות עלה, אקריות, זחלים', 'แมลงหวี่ขาว, เพลี้ยอ่อน, ไร, หนอน', 'ذبابة بيضاء، من، أكاروسات، يرقات') },
+      onion:   { m: 'field', dpp: 5, min: 10, hot: 2, plants: 20, cyc: 170, name: tt('בצל', 'หอมหัวใหญ่', 'بصل'), pests: tt('תריפסים, זבוב הבצל', 'เพลี้ยไฟ, แมลงวันหอม', 'تريبس، ذبابة البصل') },
+      corn:    { m: 'field', dpp: 5, min: 13, hot: 2, plants: 10, cyc: 95, name: tt('תירס', 'ข้าวโพด', 'ذرة'), pests: tt('ספודופטרה, נובר התירס, כנימות', 'หนอนกระทู้, หนอนเจาะลำต้น, เพลี้ย', 'دودة الحشد، حفار الذرة، من') },
+      potato:  { m: 'field', dpp: 5, min: 11, hot: 2, plants: 10, cyc: 110, name: tt('תפוח אדמה', 'มันฝรั่ง', 'بطاطا'), pests: tt('עש תפוח האדמה, כנימות, מנהרנים', 'มอดมันฝรั่ง, เพลี้ย, หนอนชอนใบ', 'عثة البطاطا، من، صانعات الأنفاق') },
+      garlic:  { m: 'field', dpp: 5, min: 10, hot: 2, plants: 20, cyc: 200, name: tt('שום', 'กระเทียม', 'ثوم'), pests: tt('תריפסים, אקריות', 'เพลี้ยไฟ, ไร', 'تريبس، أكاروسات') }
+    };
+    CUSTOM.forEach(function (c) { if (SPANK[c.m]) T[c.k] = { m: c.m, dpp: Number(c.dpp) || 5, min: Number(c.min) || 12, hot: Number(c.hot) || 0, plants: Number(c.plants) || 2, cyc: Number(c.cyc) || 100, name: c.name, pests: c.pests || '', custom: true }; });
+    Object.keys(T).forEach(function (k) { T[k].g = MODEL_G[T[k].m]; });
+    return T;
+  }
+  function grpName(g) {
+    return { date: tt('תמרים', 'อินทผลัม', 'تمور'), field: tt('גד״ש', 'พืชไร่', 'محاصيل حقلية'), vine: tt('כרם', 'ไร่องุ่น', 'كرم'), mango: tt('מטעים', 'สวนผลไม้', 'بساتين') }[g] || g;
+  }
+  function modelName(m) {
+    return { field: tt('גד״ש — משתילה עד קטיף', 'พืชไร่ — ปลูกถึงเก็บ', 'حقلي — من الزراعة للقطف'), win: tt('מטע — מפריחה עד סוף קטיף', 'สวน — ออกดอกถึงเก็บเสร็จ', 'بستان — من الإزهار لنهاية القطف'),
+      vine: tt('כרם — מלבלוב עד בציר', 'องุ่น — แตกยอดถึงเก็บ', 'كرم — من البراعم للقطاف'), dates: tt('תמרים — מאבקה עד קטיף', 'อินทผลัม — ผสมเกสรถึงเก็บ', 'تمور — من التلقيح للقطف') }[m];
+  }
+  function spanKeys(r) { return SPANK[types()[r.t].m]; }
+  function cropLen(r) { var k = spanKeys(r), d = Math.round((Date.parse(r[k[1]]) - Date.parse(r[k[0]])) / DAY); return isNaN(d) ? 0 : d; }
+
+  function autoSub() { return { id: uid(), name: tt('ניטור שבועי', 'ติดตามรายสัปดาห์', 'رصد أسبوعي'), auto: true, pr: true }; }
+  function newRow(t) {
+    var y = ui.y, T = types()[t] || types().potato, r = { id: uid(), t: t, label: '', on: true, area: 100, dpp: T.dpp, min: T.min, hot: T.hot, plants: T.plants, vpw: 1 };
+    if (T.m === 'dates') {
+      r.cs = iso(y + 1, 2, 20); r.ce = iso(y + 1, 8, 15);
+      r.subs = [{ id: uid(), name: tt('עש התמר הקטן', 'มอดอินทผลัมเล็ก', 'عثة التمر الصغرى'), auto: false, pr: true, s: iso(y + 1, 4, 1), e: iso(y + 1, 6, 30) },
+                { id: uid(), name: tt('אקרית קורים', 'ไรแมงมุม', 'العنكبوت الأحمر'), auto: false, pr: true, s: iso(y + 1, 5, 1), e: iso(y + 1, 7, 31) }];
+      return r;
+    }
+    if (T.m === 'vine') { r.start = iso(y + 1, 3, 10); r.harv = addDays(r.start, T.cyc || 76); }
+    else if (T.m === 'win') { r.start = iso(y + 1, 2, 15); r.end = addDays(r.start, T.cyc || 180); }
+    else { r.plant = iso(y, 10, 1); r.harv = addDays(r.plant, T.cyc || 100); }
+    r.subs = [autoSub()];
+    return r;
+  }
+  // Sample season, to be replaced with real areas and dates.
+  function defaults() {
+    var y = ui.y;
+    function mk(t, o) {
+      var r = newRow(t); Object.keys(o).forEach(function (k) { r[k] = o[k]; });
+      if (o.plant) r.harv = addDays(o.plant, types()[t].cyc || 100);
+      return r;
+    }
+    return {
+      params: { rate: 180, fix: 0.75, mg: 15, hpd: 8, pre: 14, post: 7, ovl: 1.35, dps: 5 },
+      custom: CUSTOM,
+      rows: [
+        mk('date', { area: 400 }),
+        mk('vine', { area: 100 }),
+        mk('mango', { area: 100 }),
+        mk('pumpkin', { area: 100, plant: iso(y, 9, 5) }),
+        mk('onion', { area: 150, plant: iso(y, 10, 20) }),
+        mk('corn', { area: 200, plant: iso(y + 1, 2, 15) }),
+        mk('potato', { area: 150, plant: iso(y, 10, 1) }),
+        mk('garlic', { area: 50, plant: iso(y, 10, 15) })
+      ]
+    };
+  }
+  function norm(d) {
+    CUSTOM = (d && Array.isArray(d.custom)) ? d.custom.filter(function (c) { return c && c.k && SPANK[c.m]; }) : CUSTOM;
+    var def = defaults();
+    if (!d || typeof d !== 'object' || !Array.isArray(d.rows)) return def;
+    var p = {}; Object.keys(def.params).forEach(function (k) { var v = d.params && Number(d.params[k]); p[k] = (v || v === 0) && !isNaN(v) ? v : def.params[k]; });
+    var T = types();
+    var rows = d.rows.filter(function (r) { return r && T[r.t]; });
+    // Plans saved before crop periods and sub-bars: field rows kept a cycle
+    // length, dates rows kept their two pest windows as ms/me and as/ae.
+    rows.forEach(function (r) {
+      var m = T[r.t].m;
+      // Plans saved before the sampling key held one dunams-per-hour figure.
+      if (r.dpp == null) {
+        var TT = T[r.t]; r.dpp = TT.dpp; r.plants = TT.plants; r.hot = TT.hot;
+        r.min = Number(r.prod) ? Math.round(60 * r.dpp / Number(r.prod) * 10) / 10 : TT.min;
+      }
+      if (m === 'field' && !r.harv && r.plant) r.harv = addDays(r.plant, Number(r.cyc) || T[r.t].cyc || 100);
+      if (m === 'dates' && !r.cs) { var n = newRow('date'); r.cs = n.cs; r.ce = n.ce; }
+      if (!Array.isArray(r.subs)) {
+        if (m === 'dates') {
+          var nd = newRow('date').subs;
+          if (r.ms) { nd[0].s = r.ms; nd[0].e = r.me; }
+          if (r.as) { nd[1].s = r.as; nd[1].e = r.ae; }
+          r.subs = nd;
+        } else r.subs = [autoSub()];
+      }
+    });
+    return { params: p, custom: CUSTOM, rows: rows };
+  }
+
+  function load() {
+    ui.dirty = false; ui.cf = null;
+    if (typeof DB === 'undefined') { ui.data = defaults(); ui.saved = false; return Promise.resolve(); }
+    return DB.read(KEY_PREFIX + ui.y).then(function (res) { ui.saved = !!(res && res.data); ui.data = norm(res && res.data); });
+  }
+  function save() {
+    if (!isMgr() || typeof DB === 'undefined') return;
+    ui.data.custom = CUSTOM;
+    DB.save(KEY_PREFIX + ui.y, JSON.parse(JSON.stringify(ui.data)));
+    ui.dirty = false; ui.saved = true;
+    var b = document.getElementById('spSave'); if (b) b.classList.remove('hot');
+    toast('✅ ' + tt('התוכנית נשמרה', 'บันทึกแผนแล้ว', 'تم حفظ الخطة'));
+  }
+
+  // ── model ──
+  function autoSpan(r) {
+    var P = ui.data.params, m = types()[r.t].m;
+    if (m === 'field') return [off(r.plant) + P.pre, off(r.harv) + P.post];
+    if (m === 'vine') return [off(r.start), off(r.harv) + P.post];
+    if (m === 'win') return [off(r.start), off(r.end)];
+    return [off(r.cs), off(r.ce)];
+  }
+  function subSpan(r, sb) { return sb.auto ? autoSpan(r) : [off(sb.s), off(sb.e)]; }
+  function ivs(r) { return (r.subs || []).filter(function (sb) { return sb.pr; }).map(function (sb) { var x = subSpan(r, sb); return [x[0], x[1], sb.name || '']; }); }
+  function calc(r) {
+    var P = ui.data.params, iv = ivs(r), wk = [], weeks = 0, visits = 0, area = Number(r.area) || 0;
+    var pts = (area > 0 ? Math.ceil(area / Math.max(0.1, Number(r.dpp) || 0)) : 0) + (Number(r.hot) || 0);
+    var field = pts * (Number(r.min) || 0) / 60, hv = P.fix + field, vpw = Number(r.vpw) || 0;
+    for (var w = 0; w < NW; w++) {
+      var a = w * 7, b = a + 6, n = iv.filter(function (x) { return x[0] <= b && x[1] >= a; }).length;
+      wk.push(n ? (P.fix + field * (1 + (n - 1) * (P.ovl - 1))) * vpw : 0);
+      if (n) { weeks++; visits += vpw; }
+    }
+    var hrs = wk.reduce(function (s, v) { return s + v; }, 0), k = P.rate * (1 + P.mg / 100), price = hrs * k;
+    return { pts: pts, dph: field ? area / field : 0, iv: iv, wk: wk, weeks: weeks, visits: visits, hv: hv, hrs: hrs, price: price, pdv: area ? hv * k / area : 0, pd: area ? price / area : 0 };
+  }
+  function rowName(r) { var n = types()[r.t].name; return r.label ? n + ' — ' + r.label : n; }
+  function ivText(iv) { return iv.map(function (x) { return (x[2] ? x[2] + ' ' : '') + dm(x[0]) + '–' + dm(x[1]); }).join(', '); }
+
+  // ── view ──
+  function ensureCss() {
+    if (document.getElementById('spCss')) return;
+    var st = document.createElement('style');
+    st.id = 'spCss';
+    st.textContent =
+      '.sp-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:3px solid #222;margin:6px 0 10px;}' +
+      '.sp-kpi{padding:8px 10px;border-inline-start:1px solid #e2e0d8;}.sp-kpi:first-child{border-inline-start:0;padding-inline-start:0;}' +
+      '.sp-kpi b{display:block;font-size:1.45rem;font-weight:800;line-height:1.15;white-space:nowrap;}.sp-kpi span{font-size:.72rem;color:#666;}' +
+      '.sp-ins{background:#f6f5f0;border-inline-start:4px solid #b8661a;padding:8px 12px;font-size:.85rem;margin:0 0 10px;}' +
+      '.sp-h{font-weight:800;font-size:.95rem;margin:14px 0 6px;}' +
+      '.sp-row{display:grid;grid-template-columns:130px minmax(0,1fr);align-items:center;border-bottom:1px solid #eee;}' +
+      '.sp-row .nm{font-size:.76rem;font-weight:600;padding:4px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}' +
+      '.sp-row.cl{cursor:pointer;}.sp-row.cl:hover{background:#faf8f2;}.sp-row .nm small{color:#999;font-weight:400;}' +
+      '.sp-row.sub .nm{font-weight:400;padding-inline-start:16px;color:#555;}' +
+      '.sp-trk{position:relative;height:30px;}.sp-row.sub .sp-trk{height:20px;}.sp-gl{position:absolute;top:0;bottom:0;border-inline-start:1px dashed #e4e4e4;}' +
+      '.sp-mo{position:absolute;top:2px;font-size:.66rem;color:#777;padding-inline-start:3px;}' +
+      '.sp-cb{position:absolute;top:2px;bottom:2px;border-radius:5px;opacity:.18;}' +
+      '.sp-bar{position:absolute;border-radius:4px;color:#fff;font-size:.62rem;padding:0 4px;white-space:nowrap;overflow:hidden;}' +
+      '.sp-bar.note{background:repeating-linear-gradient(135deg,#fff 0 4px,#f2efe8 4px 8px)!important;border:1.5px solid;color:#444;}' +
+      '.sp-subs{background:#fcfbf7;border-inline-start:3px solid #e2e0d8;margin:0 0 6px;padding-bottom:6px;}' +
+      '.sp-sed{display:flex;flex-wrap:wrap;gap:5px;align-items:center;padding:4px 8px;font-size:.7rem;color:#555;}' +
+      '.sp-sed .form-input{margin:0;padding:5px 6px;font-size:.8rem;width:auto;}.sp-sed .nmI{width:150px;}' +
+      '.sp-sed label{display:inline-flex;gap:3px;align-items:center;white-space:nowrap;}' +
+      '.sp-cols{position:relative;height:110px;display:flex;align-items:flex-end;gap:1px;border-bottom:1px solid #222;}' +
+      '.sp-col{flex:1;display:flex;flex-direction:column-reverse;height:100%;}.sp-col i{display:block;}' +
+      '.sp-cap{position:absolute;inset-inline:0;border-top:2px dashed #e4002b;}.sp-cap em{position:absolute;inset-inline-end:0;top:-17px;font-size:.66rem;color:#e4002b;font-style:normal;background:#fff;padding:0 3px;}' +
+      '.sp-leg{display:flex;flex-wrap:wrap;gap:10px;font-size:.7rem;color:#666;margin-top:6px;}.sp-leg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-inline-end:4px;vertical-align:-1px;}' +
+      '.sp-par{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px 12px;background:#f6f5f0;border-radius:10px;padding:10px;}' +
+      '.sp-par label{display:flex;flex-direction:column;font-size:.72rem;color:#555;gap:3px;}' +
+      '.sp-par .form-input,.sp-tbl .form-input{margin:0;padding:6px 7px;font-size:.85rem;}' +
+      '.sp-wrap{overflow:auto;border:1px solid #e2e0d8;border-radius:10px;margin:8px 0;}' +
+      '.sp-tbl{width:100%;border-collapse:collapse;font-size:.76rem;min-width:1060px;}' +
+      '.sp-tbl th{background:#eef2ee;font-weight:600;font-size:.68rem;color:#555;text-align:right;padding:6px;white-space:nowrap;}' +
+      '.sp-tbl td{padding:5px 6px;border-top:1px solid #eee;vertical-align:middle;}.sp-tbl td.n{white-space:nowrap;font-variant-numeric:tabular-nums;text-align:left;}' +
+      '.sp-tbl tr.off{opacity:.45;}.sp-tbl tfoot td{font-weight:800;border-top:2px solid #222;}' +
+      '.sp-crop{border-inline-start:4px solid;padding-inline-start:6px;font-weight:800;}.sp-crop small{display:block;font-weight:400;color:#777;font-size:.66rem;max-width:22ch;}' +
+      '.sp-win{display:grid;grid-template-columns:auto minmax(118px,1fr);gap:3px 5px;align-items:center;font-size:.68rem;color:#666;}' +
+      '.sp-win .cw{grid-column:1/-1;font-size:.64rem;color:#999;}' +
+      '.sp-tog{grid-column:1/-1;justify-self:start;border:1px solid #d7cfbf;background:#fff;border-radius:7px;padding:3px 8px;font-family:inherit;font-size:.7rem;cursor:pointer;color:#7a4a12;}' +
+      '.sp-key{display:grid;grid-template-columns:repeat(2,minmax(64px,1fr));gap:3px 5px;font-size:.62rem;color:#666;min-width:150px;}' +
+      '.sp-key label{display:flex;flex-direction:column;gap:1px;}.sp-key .form-input{padding:4px 5px;font-size:.8rem;}.sp-key .kd{grid-column:1/-1;font-size:.64rem;color:#2d6a4f;font-weight:600;}' +
+      '.sp-sm{width:70px;}.sp-bar2{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0;}' +
+      '.sp-bar2 .form-input{margin:0;width:auto;padding:7px 9px;font-size:.82rem;}' +
+      '.sp-cf{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px 12px;background:#fdf3e7;border-radius:10px;padding:10px;margin:6px 0;}' +
+      '.sp-cf label{display:flex;flex-direction:column;font-size:.72rem;color:#555;gap:3px;}.sp-cf .form-input{margin:0;padding:6px 7px;font-size:.85rem;}' +
+      '.sp-btn{padding:8px 12px;border-radius:9px;border:1px solid #2d6a4f;background:#2d6a4f;color:#fff;font-family:inherit;font-size:.8rem;font-weight:600;cursor:pointer;}' +
+      '.sp-btn.ghost{background:#fff;color:#2d6a4f;}.sp-btn.hot{background:#b8661a;border-color:#b8661a;}.sp-x{border:0;background:none;color:#b3261e;font-size:1rem;cursor:pointer;}' +
+      '.sp-muted{color:#888;font-size:.7rem;}' +
+      '@media(max-width:600px){.sp-kpis{grid-template-columns:repeat(2,minmax(0,1fr));}.sp-kpi:nth-child(3){border-inline-start:0;padding-inline-start:0;}.sp-row{grid-template-columns:80px minmax(0,1fr);}.sp-bar{font-size:0;}}';
+    document.head.appendChild(st);
+  }
+  function modal(inner) {
+    var c = document.getElementById('modalContainer');
+    var ov = c.querySelector('.modal-overlay'), md = c.querySelector('.modal');
+    var keep = [ov ? ov.scrollTop : 0, md ? md.scrollTop : 0];
+    c.innerHTML = '<div class="modal-overlay"><div class="modal" style="max-width:1240px;">' + inner + '</div></div>';
+    ov = c.querySelector('.modal-overlay'); md = c.querySelector('.modal');
+    if (ov) ov.scrollTop = keep[0]; if (md) md.scrollTop = keep[1];
+  }
+  function dIn(attrs, v, dis) { return '<input class="form-input" type="date" ' + attrs + ' value="' + esc(v || '') + '"' + (dis ? ' disabled' : '') + '>'; }
+  function spanLabels(m) {
+    return {
+      field: [tt('שתילה', 'ปลูก', 'زراعة'), tt('תחילת קטיף', 'เริ่มเก็บเกี่ยว', 'بدء القطف')],
+      vine:  [tt('לבלוב 15 ס״מ', 'ยอด 15 ซม.', 'براعم 15 سم'), tt('תחילת בציר', 'เริ่มเก็บองุ่น', 'بدء القطاف')],
+      win:   [tt('פריחה', 'ออกดอก', 'إزهار'), tt('סוף קטיף', 'สิ้นสุดเก็บเกี่ยว', 'نهاية القطف')],
+      dates: [tt('האבקה', 'ผสมเกสร', 'تلقيح'), tt('תחילת קטיף', 'เริ่มเก็บเกี่ยว', 'بدء القطف')]
+    }[m];
+  }
+  function rk(i, k) { return 'data-sp-r="' + i + '" data-sp-k="' + k + '"'; }
+  function winCell(r, i) {
+    var m = types()[r.t].m, k = SPANK[m], lb = spanLabels(m), open = ui.open[r.id];
+    return '<div class="sp-win">' + lb[0] + dIn(rk(i, k[0]), r[k[0]]) + lb[1] + dIn(rk(i, k[1]), r[k[1]]) +
+      tt('אורך גידול (ימים)', 'ระยะปลูก (วัน)', 'مدة المحصول (أيام)') + '<input class="form-input" type="number" step="1" ' + rk(i, 'len') + ' value="' + cropLen(r) + '">' +
+      '<span class="cw" id="spW' + i + '"></span>' +
+      '<button class="sp-tog" data-sp-tog="' + i + '">' + (open ? '▾ ' : '▸ ') + tt('פסים', 'แถบ', 'أشرطة') + ' (' + (r.subs || []).length + ')</button></div>';
+  }
+  // Sampling key: how much ground one sample point speaks for, and its cost in time.
+  function keyCell(r, i) {
+    function f(k, lbl, step) { return '<label>' + lbl + '<input class="form-input" type="number" step="' + step + '" ' + rk(i, k) + ' value="' + (Number(r[k]) || 0) + '"></label>'; }
+    return '<div class="sp-key">' + f('dpp', tt('ד׳ לנקודה', 'ดูนัม/จุด', 'دونم/نقطة'), 0.5) + f('min', tt('דק׳ לנקודה', 'นาที/จุด', 'دقائق/نقطة'), 1) +
+      f('hot', tt('נק׳ מכוונות', 'จุดเฉพาะ', 'نقاط موجهة'), 1) + f('plants', tt('עצים/צמחים בנקודה', 'ต้น/จุด', 'أشجار/نقطة'), 1) +
+      '<span class="kd" id="spK' + i + '"></span></div>';
+  }
+  function numIn(i, k, v, step) { return '<input class="form-input sp-sm" type="number" step="' + step + '" ' + rk(i, k) + ' value="' + v + '">'; }
+
+  function ganttHtml() {
+    var D = ui.data, M = months();
+    var mOff = M.map(function (_, k) { return Math.round((Date.UTC(ui.y, 8 + k, 1) - S0()) / DAY); });
+    var h = '<div class="sp-row"><div class="sp-muted">' + tt('לחצו על גידול לפסים', 'กดที่พืชเพื่อดูแถบ', 'اضغط على المحصول للأشرطة') + '</div><div class="sp-trk" style="height:18px;">' +
+      mOff.map(function (o, k) { return '<span class="sp-mo" style="inset-inline-start:' + pct(o) + '%">' + M[k] + '</span>'; }).join('') + '</div></div>';
+    D.rows.forEach(function (r, i) {
+      if (!r.on) return;
+      var open = ui.open[r.id], subs = r.subs || [];
+      h += '<div class="sp-row cl" data-sp-tog="' + i + '"><div class="nm">' + (open ? '▾ ' : '▸ ') + '<span id="spN' + i + '">' + esc(rowName(r)) + '</span> <small>(' + subs.length + ')</small></div><div class="sp-trk" id="spT' + i + '"></div></div>';
+      if (!open) return;
+      h += '<div class="sp-subs">' + subs.map(function (sb, j) {
+        return '<div class="sp-row sub"><div class="nm" id="spSN' + i + '_' + j + '">' + esc(sb.name || '—') + '</div><div class="sp-trk" id="spT' + i + '_' + j + '"></div></div>';
+      }).join('') + subs.map(function (sb, j) {
+        var a = 'data-sp-sub="' + i + ':' + j + '"', x = subSpan(r, sb);
+        return '<div class="sp-sed"><input class="form-input nmI" ' + a + ' data-sp-f="name" value="' + esc(sb.name) + '" placeholder="' + tt('שם הפס', 'ชื่อแถบ', 'اسم الشريط') + '">' +
+          '<label><input type="checkbox" ' + a + ' data-sp-f="auto"' + (sb.auto ? ' checked' : '') + '>' + tt('צמוד לגידול', 'ตามช่วงปลูก', 'مرتبط بالمحصول') + '</label>' +
+          tt('מ־', 'จาก', 'من') + dIn(a + ' data-sp-f="s"', sb.auto ? toIso(x[0]) : sb.s, sb.auto) + tt('עד', 'ถึง', 'إلى') + dIn(a + ' data-sp-f="e"', sb.auto ? toIso(x[1]) : sb.e, sb.auto) +
+          '<label title="' + tt('נכלל בתמחור — הפקח מנטר בחלון הזה', 'คิดราคา', 'ضمن التسعير') + '"><input type="checkbox" ' + a + ' data-sp-f="pr"' + (sb.pr ? ' checked' : '') + '>₪ ' + tt('בתמחור', 'คิดราคา', 'بالتسعير') + '</label>' +
+          '<button class="sp-x" data-sp-sdel="' + i + ':' + j + '" title="' + tt('הסר פס', 'ลบแถบ', 'حذف الشريط') + '">✕</button></div>';
+      }).join('') +
+        '<div class="sp-sed"><button class="sp-btn ghost" data-sp-sadd="' + i + '">➕ ' + tt('הוסף פס', 'เพิ่มแถบ', 'إضافة شريط') + '</button>' +
+        '<span class="sp-muted">' + tt('פס עם ₪ נספר בתמחור; פס בלי ₪ הוא הערה על הלוח בלבד.', 'แถบที่มี ₪ ถูกนับในราคา', 'الشريط مع ₪ يدخل في التسعير') + '</span></div></div>';
+    });
+    return h;
+  }
+
+  function customForm() {
+    if (!ui.cf) return '';
+    var c = ui.cf;
+    var models = ['field', 'win', 'vine', 'dates'].map(function (m) { return '<option value="' + m + '"' + (c.m === m ? ' selected' : '') + '>' + modelName(m) + '</option>'; }).join('');
+    var list = CUSTOM.map(function (x) {
+      var used = ui.data.rows.some(function (r) { return r.t === x.k; });
+      return '<span class="sp-muted" style="white-space:nowrap;">' + esc(x.name) + (used ? '' : ' <button class="sp-x" data-sp-cdel="' + esc(x.k) + '" title="' + tt('מחק סוג גידול', 'ลบชนิดพืช', 'حذف نوع المحصول') + '">✕</button>') + '</span>';
+    }).join(' · ');
+    return '<div class="sp-cf">' +
+      '<label>' + tt('שם הגידול', 'ชื่อพืช', 'اسم المحصول') + '<input class="form-input" data-sp-c="name" value="' + esc(c.name) + '"></label>' +
+      '<label>' + tt('סוג עונה', 'แบบฤดู', 'نوع الموسم') + '<select class="form-input" data-sp-c="m">' + models + '</select></label>' +
+      '<label>' + tt('אורך גידול (ימים)', 'ระยะปลูก (วัน)', 'مدة المحصول (أيام)') + '<input class="form-input" type="number" data-sp-c="cyc" value="' + c.cyc + '"></label>' +
+      '<label>' + tt('דונם לנקודת דגימה', 'ดูนัม/จุด', 'دونم/نقطة') + '<input class="form-input" type="number" step="0.5" data-sp-c="dpp" value="' + c.dpp + '"></label>' +
+      '<label>' + tt('דקות לנקודה', 'นาที/จุด', 'دقائق/نقطة') + '<input class="form-input" type="number" data-sp-c="min" value="' + c.min + '"></label>' +
+      '<label>' + tt('נקודות מכוונות לביקור', 'จุดเฉพาะ/ครั้ง', 'نقاط موجهة/زيارة') + '<input class="form-input" type="number" data-sp-c="hot" value="' + c.hot + '"></label>' +
+      '<label>' + tt('עצים/צמחים בנקודה', 'ต้น/จุด', 'أشجار/نقطة') + '<input class="form-input" type="number" data-sp-c="plants" value="' + c.plants + '"></label>' +
+      '<label style="grid-column:span 2;">' + tt('מזיקי מטרה', 'ศัตรูพืชเป้าหมาย', 'الآفات المستهدفة') + '<input class="form-input" data-sp-c="pests" value="' + esc(c.pests) + '"></label>' +
+      '<div class="sp-bar2" style="grid-column:1/-1;margin:0;"><button class="sp-btn" id="spCfOk">✓ ' + tt('צור והוסף לתוכנית', 'สร้างและเพิ่ม', 'إنشاء وإضافة') + '</button>' +
+        '<button class="sp-btn ghost" id="spCfNo">' + tt('ביטול', 'ยกเลิก', 'إلغاء') + '</button>' + (list ? '<span class="sp-muted">' + tt('גידולים שהוספתם:', 'พืชที่เพิ่ม:', 'محاصيل مضافة:') + '</span> ' + list : '') + '</div></div>';
+  }
+
+  function paint() {
+    var D = ui.data, P = D.params, T = types();
+    var par = [
+      ['rate', tt('עלות שעת פקח (₪, כולל רכב)', 'ค่าแรงต่อชม. (₪ รวมรถ)', 'تكلفة ساعة المراقب (₪ مع المركبة)'), 5],
+      ['fix', tt('שעות קבועות לביקור (נסיעה, דוח)', 'ชม.คงที่ต่อครั้ง (เดินทาง รายงาน)', 'ساعات ثابتة لكل زيارة'), 0.25],
+      ['mg', tt('רווח (%)', 'กำไร (%)', 'الربح (%)'), 1],
+      ['hpd', tt('שעות עבודה ביום', 'ชม.ทำงานต่อวัน', 'ساعات العمل يومياً'), 0.5],
+      ['dps', tt('ימי עבודה בשבוע לפקח', 'วันทำงานต่อสัปดาห์', 'أيام العمل أسبوعياً'), 0.5],
+      ['pre', tt('גד״ש: ניטור מתחיל אחרי שתילה (ימים)', 'พืชไร่: เริ่มหลังปลูก (วัน)', 'حقلي: البدء بعد الزراعة (أيام)'), 1],
+      ['post', tt('ניטור אחרי תחילת קטיף/בציר (ימים)', 'ติดตามหลังเริ่มเก็บ (วัน)', 'المراقبة بعد بدء القطف (أيام)'), 1],
+      ['ovl', tt('מקדם זמן כשכמה פסים בתמחור חופפים', 'ตัวคูณเมื่อแถบคิดราคาซ้อนกัน', 'معامل عند تداخل الأشرطة المسعّرة'), 0.05]
+    ].map(function (p) { return '<label>' + p[1] + '<input class="form-input" type="number" step="' + p[2] + '" data-sp-p="' + p[0] + '" value="' + P[p[0]] + '"></label>'; }).join('');
+
+    var rows = D.rows.map(function (r, i) {
+      var t = T[r.t];
+      return '<tr id="spR' + i + '"' + (r.on ? '' : ' class="off"') + '>' +
+        '<td><input type="checkbox" ' + rk(i, 'on') + (r.on ? ' checked' : '') + '></td>' +
+        '<td><div class="sp-crop" style="border-color:' + COL[t.g] + '">' + esc(t.name) + '<small>' + esc(t.pests) + '</small></div>' +
+          '<input class="form-input" style="margin-top:3px;width:130px;" placeholder="' + tt('משק / חלקה', 'ฟาร์ม / แปลง', 'مزرعة / قطعة') + '" ' + rk(i, 'label') + ' value="' + esc(r.label) + '"></td>' +
+        '<td>' + numIn(i, 'area', r.area, 1) + '</td><td>' + winCell(r, i) + '</td>' +
+        '<td>' + numIn(i, 'vpw', r.vpw, 0.5) + '</td><td>' + keyCell(r, i) + '</td>' +
+        ['h', 'w', 's', 'v', 'd', 'p'].map(function (k) { return '<td class="n" id="spO' + i + k + '"></td>'; }).join('') +
+        '<td><button class="sp-x" data-sp-del="' + i + '" title="' + tt('הסר', 'ลบ', 'حذف') + '">✕</button></td></tr>';
+    }).join('');
+
+    var opts = Object.keys(T).map(function (k) { return '<option value="' + esc(k) + '"' + (ui.addT === k ? ' selected' : '') + '>' + esc(T[k].name) + '</option>'; }).join('') +
+      '<option value="__new"' + (ui.addT === '__new' ? ' selected' : '') + '>✚ ' + tt('גידול חדש…', 'พืชใหม่…', 'محصول جديد…') + '</option>';
+    var head = [tt('כלול', 'รวม', 'تضمين'), tt('גידול ומזיקי מטרה', 'พืชและศัตรูพืช', 'المحصول والآفات'), tt('שטח (ד׳)', 'พื้นที่ (ดูนัม)', 'المساحة (دونم)'), tt('תקופת גידול ופסי ניטור', 'ช่วงปลูกและแถบติดตาม', 'فترة المحصول وأشرطة الرصد'),
+      tt('ביקורים בשבוע', 'ครั้ง/สัปดาห์', 'زيارات أسبوعياً'), tt('מפתח דגימה', 'แผนสุ่มตัวอย่าง', 'مفتاح أخذ العينات'), tt('שעות לביקור', 'ชม./ครั้ง', 'ساعات/زيارة'), tt('שבועות', 'สัปดาห์', 'أسابيع'),
+      tt('שעות בעונה', 'ชม.ทั้งฤดู', 'ساعات الموسم'), tt('₪ לדונם לביקור', '₪/ดูนัม/ครั้ง', '₪/دونم/زيارة'), tt('₪ לדונם לעונה', '₪/ดูนัม/ฤดู', '₪/دونم/موسم'), tt('מחיר סגור', 'ราคาเหมา', 'سعر مغلق'), ''];
+
+    modal('<h2>🧮 ' + tt('תכנון ותמחור פיקוח מזיקים', 'วางแผนและคิดราคาการติดตามศัตรูพืช', 'تخطيط وتسعير رصد الآفات') + '</h2>' +
+      '<div class="sp-bar2"><button class="sp-btn ghost" id="spPrev">→</button><b>' + tt('עונה', 'ฤดู', 'موسم') + ' ' + ui.y + '/' + String(ui.y + 1).slice(2) + '</b><button class="sp-btn ghost" id="spNext">←</button>' +
+        (ui.saved ? '' : '<span class="sp-muted">' + tt('תוכנית דוגמה — עדיין לא נשמרה לעונה זו', 'แผนตัวอย่าง ยังไม่บันทึก', 'خطة نموذجية — لم تُحفظ بعد') + '</span>') + '</div>' +
+      '<div class="sp-kpis"><div class="sp-kpi"><b id="spKt"></b><span>' + tt('מחיר סגור לעונה, כל הגידולים', 'ราคาเหมาทั้งฤดู', 'السعر المغلق للموسم') + '</span></div>' +
+        '<div class="sp-kpi"><b id="spKh"></b><span id="spKhL"></span></div><div class="sp-kpi"><b id="spKp"></b><span id="spKpL"></span></div>' +
+        '<div class="sp-kpi"><b id="spKs"></b><span>' + tt('פקחים נדרשים בשיא', 'จำนวนผู้ตรวจที่ต้องการ', 'المراقبون المطلوبون في الذروة') + '</span></div></div>' +
+      '<p class="sp-ins" id="spIns"></p>' +
+      '<div class="sp-h">' + tt('לוח העונה', 'ตารางฤดู', 'جدول الموسم') + '</div><div id="spGantt">' + ganttHtml() + '</div>' +
+      '<div class="sp-row" style="border:0;margin-top:8px;"><div class="nm sp-muted">' + tt('שעות בשבוע', 'ชม./สัปดาห์', 'ساعات أسبوعياً') + '</div><div class="sp-cols" id="spCols"></div></div><div class="sp-leg" id="spLeg"></div>' +
+      '<div class="sp-h">' + tt('הנחות תמחור', 'สมมติฐานราคา', 'افتراضات التسعير') + '</div><div class="sp-par">' + par + '</div>' +
+      '<div class="sp-wrap"><table class="sp-tbl"><thead><tr>' + head.map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr></thead><tbody>' + rows + '</tbody>' +
+        '<tfoot><tr><td></td><td>' + tt('סה״כ', 'รวม', 'المجموع') + '</td><td class="n" id="spFa"></td><td></td><td></td><td></td><td></td><td></td><td class="n" id="spFh"></td><td></td><td class="n" id="spFd"></td><td class="n" id="spFp"></td><td></td></tr></tfoot></table></div>' +
+      '<div class="sp-bar2"><select class="form-input" id="spAddT">' + opts + '</select><button class="sp-btn ghost" id="spAdd">➕ ' + tt('הוסף גידול', 'เพิ่มพืช', 'إضافة محصول') + '</button></div>' + customForm() +
+      '<p class="sp-muted">' + tt('מפתח דגימה: נקודה אחת (למשל 2 עצים) מייצגת את הדונמים סביבה. נקודות לביקור = שטח ÷ דונם לנקודה (מעוגל למעלה) + נקודות מכוונות באזורים מועדים. שעות לביקור = שעות קבועות + נקודות × דקות לנקודה ÷ 60. ₪ לדונם לביקור = שעות לביקור × עלות שעה × (1 + רווח) ÷ שטח. מחיר סגור = שעות בעונה × עלות שעה × (1 + רווח). אורך הגידול נקבע בתאריכים או במספר ימים; שינוי תאריך ההתחלה מזיז את כל הגידול. פס "צמוד לגידול": גד״ש מ־14 יום אחרי שתילה עד שבוע אחרי תחילת קטיף, כרם עד שבוע אחרי תחילת בציר, מטע לכל תקופת הגידול. כשכמה פסים בתמחור פעילים באותו שבוע הביקור משותף וארוך יותר לפי המקדם.', 'ชม./ครั้ง = ชม.คงที่ + พื้นที่ ÷ ดูนัม/ชม. ราคาเหมา = ชม.ทั้งฤดู × ค่าแรง × (1 + กำไร)', 'ساعات الزيارة = ساعات ثابتة + المساحة ÷ دونم/ساعة. السعر المغلق = ساعات الموسم × تكلفة الساعة × (1 + الربح)') + '</p>' +
+      '<div class="modal-buttons">' +
+        '<button class="btn btn-primary sp-btn' + (ui.dirty ? ' hot' : '') + '" id="spSave">💾 ' + tt('שמור', 'บันทึก', 'حفظ') + '</button>' +
+        '<button class="btn btn-secondary" id="spPrint">🖨️ ' + tt('הדפס / PDF', 'พิมพ์', 'طباعة') + '</button>' +
+        '<button class="btn btn-secondary" id="spCopy">📋 ' + tt('העתק סיכום', 'คัดลอกสรุป', 'نسخ الملخص') + '</button>' +
+        '<button class="btn btn-secondary" id="spReset">↺ ' + tt('תוכנית דוגמה', 'แผนตัวอย่าง', 'خطة نموذجية') + '</button>' +
+        '<button class="btn btn-secondary" id="spClose">' + tt('סגור', 'ปิด', 'إغلاق') + '</button></div>');
+    bind();
+    update();
+  }
+
+  function markDirty() { ui.dirty = true; var b = document.getElementById('spSave'); if (b) b.classList.add('hot'); }
+  function ij(v) { var p = String(v).split(':'); return [Number(p[0]), Number(p[1])]; }
+
+  function bind() {
+    var box = document.querySelector('#modalContainer .modal');
+    function onEdit(e) {
+      var el = e.target;
+      // custom crop form — not part of the plan until created
+      var cf = el.getAttribute('data-sp-c');
+      if (cf) { ui.cf[cf] = el.type === 'number' ? (Number(el.value) || 0) : el.value; return; }
+      var p = el.getAttribute('data-sp-p');
+      if (p) { ui.data.params[p] = Number(el.value) || 0; markDirty(); refreshAutoDates(); update(); return; }
+      var sub = el.getAttribute('data-sp-sub');
+      if (sub) {
+        var q = ij(sub), r0 = ui.data.rows[q[0]], sb = r0.subs[q[1]], f = el.getAttribute('data-sp-f');
+        if (f === 'auto') {
+          // Leaving auto keeps the window where it was, as editable dates.
+          if (!el.checked) { var x = autoSpan(r0); sb.s = toIso(x[0]); sb.e = toIso(x[1]); }
+          sb.auto = el.checked; markDirty(); paint(); return;
+        }
+        if (f === 'pr') sb.pr = el.checked;
+        else sb[f] = el.value;
+        if (f === 'name') { var n = document.getElementById('spSN' + sub.replace(':', '_')); if (n) n.textContent = el.value || '—'; }
+        markDirty(); update(); return;
+      }
+      var i = el.getAttribute('data-sp-r'), k = el.getAttribute('data-sp-k');
+      if (i == null || !k) return;
+      var r = ui.data.rows[Number(i)], sk = spanKeys(r);
+      function setIn(key, v) { var x = box.querySelector('[data-sp-r="' + i + '"][data-sp-k="' + key + '"]'); if (x && x !== el) x.value = v; }
+      if (k === 'on') { r.on = el.checked; markDirty(); paint(); return; }
+      if (k === 'len') {
+        // Length drives the harvest date; the start stays put.
+        r[sk[1]] = addDays(r[sk[0]], Number(el.value) || 0); setIn(sk[1], r[sk[1]]);
+      } else if (k === sk[0]) {
+        // A new start date shifts the whole crop: same length, later harvest.
+        var keep = cropLen(r); r[k] = el.value; r[sk[1]] = addDays(r[k], keep); setIn(sk[1], r[sk[1]]);
+      } else {
+        r[k] = el.type === 'number' ? (Number(el.value) || 0) : el.value;
+        if (k === sk[1]) setIn('len', cropLen(r));
+      }
+      if (k === 'label') { var nm = document.getElementById('spN' + i); if (nm) nm.textContent = rowName(r); }
+      markDirty(); refreshAutoDates(); update();
+    }
+    box.addEventListener('input', onEdit);
+    box.addEventListener('change', function (e) { if (e.target.tagName === 'SELECT' && e.target.getAttribute('data-sp-c')) onEdit(e); });
+    box.addEventListener('click', function (e) {
+      var t = e.target;
+      if (t.closest && t.closest('input,select,label')) return;
+      var del = t.getAttribute && t.getAttribute('data-sp-del');
+      if (del != null) { ui.data.rows.splice(Number(del), 1); markDirty(); paint(); return; }
+      var sd = t.getAttribute && t.getAttribute('data-sp-sdel');
+      if (sd) { var q = ij(sd); ui.data.rows[q[0]].subs.splice(q[1], 1); markDirty(); paint(); return; }
+      var sa = t.getAttribute && t.getAttribute('data-sp-sadd');
+      if (sa != null) {
+        var r = ui.data.rows[Number(sa)], sk = spanKeys(r);
+        r.subs.push({ id: uid(), name: tt('פס חדש', 'แถบใหม่', 'شريط جديد'), auto: false, pr: false, s: r[sk[0]], e: r[sk[1]] });
+        markDirty(); paint(); return;
+      }
+      var cd = t.getAttribute && t.getAttribute('data-sp-cdel');
+      if (cd) { CUSTOM = CUSTOM.filter(function (c) { return c.k !== cd; }); ui.data.custom = CUSTOM; if (ui.addT === cd) ui.addT = 'potato'; markDirty(); paint(); return; }
+      var tg = t.closest && t.closest('[data-sp-tog]');
+      if (tg) { var rr = ui.data.rows[Number(tg.getAttribute('data-sp-tog'))]; ui.open[rr.id] = !ui.open[rr.id]; paint(); }
+    });
+    function season(d) {
+      if (ui.dirty) save();
+      ui.y += d; load().then(paint);
+    }
+    document.getElementById('spPrev').addEventListener('click', function () { season(-1); });
+    document.getElementById('spNext').addEventListener('click', function () { season(1); });
+    document.getElementById('spAddT').addEventListener('change', function () {
+      ui.addT = this.value;
+      if (ui.addT === '__new' && !ui.cf) { ui.cf = { name: '', m: 'field', cyc: 120, dpp: 5, min: 12, hot: 2, plants: 2, pests: '' }; paint(); }
+    });
+    document.getElementById('spAdd').addEventListener('click', function () {
+      if (ui.addT === '__new') { if (!ui.cf) { ui.cf = { name: '', m: 'field', cyc: 120, dpp: 5, min: 12, hot: 2, plants: 2, pests: '' }; paint(); } return; }
+      var r = newRow(ui.addT); ui.data.rows.push(r); ui.open[r.id] = true; markDirty(); paint();
+    });
+    var ok = document.getElementById('spCfOk');
+    if (ok) ok.addEventListener('click', function () {
+      var c = ui.cf, name = String(c.name || '').trim();
+      if (!name) { toast('⚠️ ' + tt('תנו שם לגידול', 'ใส่ชื่อพืช', 'أدخل اسم المحصول')); return; }
+      var k = 'c' + uid();
+      CUSTOM.push({ k: k, name: name, m: c.m, cyc: Number(c.cyc) || 100, dpp: Number(c.dpp) || 5, min: Number(c.min) || 12, hot: Number(c.hot) || 0, plants: Number(c.plants) || 2, pests: String(c.pests || '').trim() });
+      ui.data.custom = CUSTOM;
+      var r = newRow(k); ui.data.rows.push(r); ui.open[r.id] = true;
+      ui.addT = k; ui.cf = null; markDirty(); paint();
+    });
+    var no = document.getElementById('spCfNo');
+    if (no) no.addEventListener('click', function () { ui.cf = null; ui.addT = 'potato'; paint(); });
+    document.getElementById('spSave').addEventListener('click', save);
+    document.getElementById('spReset').addEventListener('click', function () { ui.data = defaults(); markDirty(); paint(); });
+    document.getElementById('spClose').addEventListener('click', function () {
+      if (ui.dirty) save();
+      document.getElementById('modalContainer').innerHTML = '';
+    });
+    document.getElementById('spPrint').addEventListener('click', printReport);
+    document.getElementById('spCopy').addEventListener('click', function () {
+      var txt = summaryText();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(function () { toast('📋 ' + tt('הסיכום הועתק', 'คัดลอกแล้ว', 'تم النسخ')); },
+          function () { toast('⚠️ ' + tt('ההעתקה נחסמה', 'คัดลอกไม่ได้', 'تعذر النسخ')); });
+      }
+    });
+  }
+  // Auto sub-bars show their (disabled) dates; keep them in step with the crop.
+  function refreshAutoDates() {
+    ui.data.rows.forEach(function (r, i) {
+      (r.subs || []).forEach(function (sb, j) {
+        if (!sb.auto) return;
+        var x = autoSpan(r), a = '[data-sp-sub="' + i + ':' + j + '"]';
+        var s = document.querySelector(a + '[data-sp-f="s"]'), e = document.querySelector(a + '[data-sp-f="e"]');
+        if (s) s.value = toIso(x[0]); if (e) e.value = toIso(x[1]);
+      });
+    });
+  }
+
+  function months() {
+    return [tt('ספט׳', 'ก.ย.', 'أيلول'), tt('אוק׳', 'ต.ค.', 'تشرين1'), tt('נוב׳', 'พ.ย.', 'تشرين2'), tt('דצמ׳', 'ธ.ค.', 'كانون1'), tt('ינו׳', 'ม.ค.', 'كانون2'), tt('פבר׳', 'ก.พ.', 'شباط'),
+      tt('מרץ', 'มี.ค.', 'آذار'), tt('אפר׳', 'เม.ย.', 'نيسان'), tt('מאי', 'พ.ค.', 'أيار'), tt('יוני', 'มิ.ย.', 'حزيران'), tt('יולי', 'ก.ค.', 'تموز'), tt('אוג׳', 'ส.ค.', 'آب')];
+  }
+  function pct(x) { return Math.min(100, Math.max(0, x / SPAN * 100)); }
+  function gridHtml() {
+    return months().map(function (_, k) { return '<span class="sp-gl" style="inset-inline-start:' + pct(Math.round((Date.UTC(ui.y, 8 + k, 1) - S0()) / DAY)) + '%"></span>'; }).join('');
+  }
+  function barHtml(x, col, top, h, label, note) {
+    var s = pct(x[0]), e = pct(x[1] + 1);
+    if (e <= s) return '';
+    return '<span class="sp-bar' + (note ? ' note' : '') + '" style="inset-inline-start:' + s + '%;width:' + (e - s) + '%;top:' + top + 'px;height:' + h + 'px;line-height:' + h + 'px;' +
+      (note ? 'border-color:' + col : 'background:' + col) + '">' + esc(label || '') + '</span>';
+  }
+
+  function update() {
+    var D = ui.data, P = D.params, C = D.rows.map(calc), act = [], T = types();
+    var tH = 0, tP = 0, tA = 0;
+    D.rows.forEach(function (r, i) {
+      var c = C[i];
+      var w = document.getElementById('spW' + i); if (w) w.textContent = tt('ניטור', 'ติดตาม', 'رصد') + ': ' + (c.iv.length ? ivText(c.iv) : tt('אין פס בתמחור', 'ไม่มีแถบคิดราคา', 'لا شريط مسعّر'));
+      function set(k, v) { var el = document.getElementById('spO' + i + k); if (el) el.innerHTML = v; }
+      var kd = document.getElementById('spK' + i);
+      if (kd) kd.textContent = c.pts + ' ' + tt('נק׳ לביקור', 'จุด/ครั้ง', 'نقطة/زيارة') + ' · ' + num(c.dph, 1) + ' ' + tt('ד׳ לשעה', 'ดูนัม/ชม.', 'دونم/ساعة');
+      set('h', num(c.hv, 2)); set('w', c.weeks); set('s', num(c.hrs, 0)); set('v', '₪' + num(c.pdv, 1)); set('d', '<b>' + money(c.pd) + '</b>'); set('p', '<b>' + money(c.price) + '</b>');
+      if (r.on) { act.push([r, c]); tH += c.hrs; tP += c.price; tA += Number(r.area) || 0; }
+    });
+    document.getElementById('spFa').textContent = num(tA, 0);
+    document.getElementById('spFh').textContent = num(tH, 0);
+    document.getElementById('spFd').textContent = tA ? money(tP / tA) : '—';
+    document.getElementById('spFp').textContent = money(tP);
+
+    var wk = []; for (var w = 0; w < NW; w++) wk.push(0);
+    act.forEach(function (a) { a[1].wk.forEach(function (v, j) { wk[j] += v; }); });
+    var peak = Math.max.apply(null, wk), pw = wk.indexOf(peak), cap = P.dps * P.hpd;
+    document.getElementById('spKt').textContent = money(tP);
+    document.getElementById('spKh').textContent = num(tH, 0);
+    document.getElementById('spKhL').textContent = tt('שעות בעונה', 'ชม.ทั้งฤดู', 'ساعات الموسم') + ' (' + num(tH / (P.hpd || 8), 0) + ' ' + tt('ימי עבודה', 'วันทำงาน', 'أيام عمل') + ')';
+    document.getElementById('spKp').textContent = num(peak, 0) + ' ' + tt('שעות', 'ชม.', 'ساعات');
+    document.getElementById('spKpL').textContent = tt('בשבוע השיא', 'สัปดาห์สูงสุด', 'في أسبوع الذروة') + (peak ? ' (' + dm(pw * 7) + ')' : '');
+    document.getElementById('spKs').textContent = cap ? Math.max(peak ? 1 : 0, Math.ceil(peak / cap - 1e-9)) : '—';
+
+    // insight: per-dunam season price by crop family
+    var fam = {};
+    act.forEach(function (a) { var g = T[a[0].t].g; fam[g] = fam[g] || { a: 0, p: 0 }; fam[g].a += Number(a[0].area) || 0; fam[g].p += a[1].price; });
+    var parts = ['date', 'field', 'vine', 'mango'].filter(function (g) { return fam[g] && fam[g].a; }).map(function (g) { return grpName(g) + ' <b>' + money(fam[g].p / fam[g].a) + '</b> ' + tt('לדונם לעונה', '/ดูนัม/ฤดู', '/دونم/موسم'); });
+    var tail = '';
+    if (fam.date && fam.field && fam.date.a && fam.field.a && fam.date.p) {
+      var ratio = (fam.field.p / fam.field.a) / (fam.date.p / fam.date.a);
+      if (ratio > 1) tail = ' — ' + tt('דונם גד״ש עולה פי', 'พืชไร่แพงกว่า', 'الحقلي أغلى بـ') + ' ' + num(ratio) + ' ' + tt('מדונם תמרים: עונה ארוכה יותר ופחות דונם לשעה.', 'เท่าของอินทผลัม', 'مرة من التمور');
+    }
+    document.getElementById('spIns').innerHTML = parts.length ? parts.join(' · ') + tail : tt('סמנו לפחות גידול אחד בטבלה.', 'เลือกพืชอย่างน้อยหนึ่งชนิด', 'اختر محصولاً واحداً على الأقل');
+
+    // gantt tracks: crop period behind, priced sub-bars stacked in lanes;
+    // an open crop also draws every sub-bar on its own line.
+    var grid = gridHtml();
+    D.rows.forEach(function (r, i) {
+      var trk = document.getElementById('spT' + i); if (!trk) return;
+      var col = COL[T[r.t].g], sk = spanKeys(r), cs = pct(off(r[sk[0]])), ce = pct(off(r[sk[1]]) + 1);
+      var crop = ce > cs ? '<span class="sp-cb" style="inset-inline-start:' + cs + '%;width:' + (ce - cs) + '%;background:' + col + '"></span>' : '';
+      var iv = ivs(r), n = Math.max(1, iv.length), lane = Math.max(5, Math.floor(24 / n));
+      trk.innerHTML = grid + crop + iv.map(function (x, k) { return barHtml(x, col, 3 + k * lane, lane - 1, n <= 2 ? x[2] : '', false); }).join('');
+      (r.subs || []).forEach(function (sb, j) {
+        var st = document.getElementById('spT' + i + '_' + j); if (!st) return;
+        st.innerHTML = grid + crop + barHtml(subSpan(r, sb), col, 3, 14, sb.pr ? '₪' : '', !sb.pr);
+      });
+    });
+
+    // weekly load
+    var top = Math.max(peak, cap || 1) * 1.12;
+    document.getElementById('spCols').innerHTML = wk.map(function (_, j) {
+      return '<div class="sp-col" title="' + dm(j * 7) + ': ' + num(wk[j], 0) + '">' + act.map(function (a) {
+        var v = a[1].wk[j]; return v ? '<i style="height:' + (v / top * 100) + '%;background:' + COL[T[a[0].t].g] + '"></i>' : '';
+      }).join('') + '</div>';
+    }).join('') + (cap ? '<div class="sp-cap" style="bottom:' + (cap / top * 100) + '%"><em>' + tt('פקח אחד', 'ผู้ตรวจ 1 คน', 'مراقب واحد') + ': ' + num(cap, 0) + '</em></div>' : '');
+    var gs = {}; act.forEach(function (a) { gs[T[a[0].t].g] = 1; });
+    document.getElementById('spLeg').innerHTML = Object.keys(gs).map(function (g) { return '<span><i style="background:' + COL[g] + '"></i>' + grpName(g) + '</span>'; }).join('') +
+      '<span><i style="background:#888;opacity:.25"></i>' + tt('תקופת הגידול', 'ช่วงปลูก', 'فترة المحصول') + '</span>' +
+      '<span><i style="border:1.5px solid #888;background:#f2efe8"></i>' + tt('פס הערה (לא בתמחור)', 'แถบหมายเหตุ', 'شريط ملاحظة') + '</span>' +
+      '<span><i style="background:#e4002b"></i>' + tt('יכולת פקח אחד', 'ความสามารถผู้ตรวจ 1 คน', 'قدرة مراقب واحد') + '</span>';
+  }
+
+  function summaryText() {
+    var P = ui.data.params, tP = 0;
+    var lines = [tt('תכנון פיקוח מזיקים — עונת', 'แผนติดตามศัตรูพืช ฤดู', 'خطة رصد الآفات — موسم') + ' ' + ui.y + '/' + String(ui.y + 1).slice(2),
+      tt('עלות שעה', 'ค่าแรง/ชม.', 'تكلفة الساعة') + ' ' + money(P.rate) + ' | ' + P.fix + ' ' + tt('שעות קבועות לביקור', 'ชม.คงที่ต่อครั้ง', 'ساعات ثابتة/زيارة') + ' | ' + tt('רווח', 'กำไร', 'ربح') + ' ' + P.mg + '%', ''];
+    ui.data.rows.forEach(function (r) {
+      if (!r.on) return;
+      var c = calc(r); tP += c.price;
+      lines.push(rowName(r) + ' — ' + r.area + ' ' + tt('ד׳', 'ดูนัม', 'دونم') + ' | ' + tt('גידול', 'ปลูก', 'محصول') + ' ' + cropLen(r) + ' ' + tt('ימים', 'วัน', 'أيام') + ' | ' + tt('ניטור', 'ติดตาม', 'رصد') + ' ' + ivText(c.iv) +
+        ' | ' + c.pts + ' ' + tt('נק׳ לביקור', 'จุด/ครั้ง', 'نقطة/زيارة') + ' (' + r.dpp + ' ' + tt('ד׳ לנקודה', 'ดูนัม/จุด', 'دونم/نقطة') + ', ' + r.min + ' ' + tt('דק׳', 'นาที', 'دقيقة') + ')' +
+        ' | ' + c.weeks + ' ' + tt('שבועות', 'สัปดาห์', 'أسابيع') + ', ' + num(c.hrs, 0) + ' ' + tt('שעות', 'ชม.', 'ساعات') +
+        ' | ₪' + num(c.pdv, 1) + ' ' + tt('לדונם לביקור', '/ดูนัม/ครั้ง', '/دونم/زيارة') + ' | ' + money(c.pd) + ' ' + tt('לדונם לעונה', '/ดูนัม/ฤดู', '/دونم/موسم') + ' | ' + tt('מחיר סגור', 'ราคาเหมา', 'سعر مغلق') + ' ' + money(c.price));
+      (r.subs || []).filter(function (sb) { return !sb.pr; }).forEach(function (sb) { var x = subSpan(r, sb); lines.push('   · ' + (sb.name || '') + ' ' + dm(x[0]) + '–' + dm(x[1])); });
+    });
+    lines.push('', tt('סה״כ מחיר סגור לעונה', 'รวมราคาเหมาทั้งฤดู', 'مجموع السعر المغلق') + ': ' + money(tP));
+    return lines.join('\n');
+  }
+
+  function printReport() {
+    var title = tt('תכנון ותמחור פיקוח מזיקים', 'วางแผนและคิดราคาการติดตามศัตรูพืช', 'تخطيط وتسعير رصد الآفات') + ' — ' + ui.y + '/' + String(ui.y + 1).slice(2);
+    var tP = 0, tA = 0;
+    var body = ui.data.rows.filter(function (r) { return r.on; }).map(function (r) {
+      var c = calc(r); tP += c.price; tA += Number(r.area) || 0;
+      var notes = (r.subs || []).filter(function (sb) { return !sb.pr; }).map(function (sb) { var x = subSpan(r, sb); return esc(sb.name || '') + ' ' + dm(x[0]) + '–' + dm(x[1]); }).join('<br>');
+      return '<tr><td>' + esc(rowName(r)) + '</td><td>' + r.area + '</td><td>' + cropLen(r) + '</td><td>' + esc(ivText(c.iv)) + (notes ? '<br><small style="color:#777">' + notes + '</small>' : '') + '</td><td>' + r.dpp + ' / ' + r.min + ' / ' + (r.hot || 0) + ' / ' + (r.plants || 0) + ' → ' + c.pts + '</td><td>' + num(c.hv, 2) +
+        '</td><td>' + c.weeks + '</td><td>' + num(c.hrs, 0) + '</td><td>₪' + num(c.pdv, 1) + '</td><td><b>' + money(c.pd) + '</b></td><td><b>' + money(c.price) + '</b></td></tr>';
+    }).join('');
+    var P = ui.data.params;
+    var html = '<!DOCTYPE html><html dir="rtl" lang="he"><head><meta charset="utf-8"><title>' + esc(title) + '</title><style>' +
+      'body{font-family:Rubik,Arial,sans-serif;margin:14px;color:#222;}h1{font-size:1.1rem;color:#0c3b30;}p{font-size:.75rem;color:#555;}' +
+      'table{width:100%;border-collapse:collapse;font-size:.72rem;}th{background:#e1eee8;text-align:right;padding:5px;}td{padding:5px;border-bottom:1px solid #ddd;vertical-align:top;}' +
+      'tr.tot td{font-weight:700;background:#eef6f1;}@page{size:A4 landscape;margin:10mm;}</style></head><body><h1>' + esc(title) + '</h1>' +
+      '<p>' + tt('עלות שעה', 'ค่าแรง/ชม.', 'تكلفة الساعة') + ' ' + money(P.rate) + ' · ' + P.fix + ' ' + tt('שעות קבועות לביקור', 'ชม.คงที่ต่อครั้ง', 'ساعات ثابتة/زيارة') + ' · ' + tt('רווח', 'กำไร', 'ربح') + ' ' + P.mg + '%</p>' +
+      '<table><thead><tr><th>' + [tt('גידול', 'พืช', 'المحصول'), tt('שטח (ד׳)', 'พื้นที่', 'المساحة'), tt('אורך גידול (ימים)', 'ระยะปลูก (วัน)', 'مدة المحصول (أيام)'), tt('חלון ניטור', 'ช่วงติดตาม', 'نافذة المراقبة'), tt('מפתח: ד׳ לנקודה / דק׳ / מכוונות / עצים → נקודות', 'แผนสุ่ม', 'مفتاح العينات'),
+        tt('שעות לביקור', 'ชม./ครั้ง', 'ساعات/زيارة'), tt('שבועות', 'สัปดาห์', 'أسابيع'), tt('שעות בעונה', 'ชม.ทั้งฤดู', 'ساعات الموسم'), tt('₪ לדונם לביקור', '₪/ดูนัม/ครั้ง', '₪/دونم/زيارة'),
+        tt('₪ לדונם לעונה', '₪/ดูนัม/ฤดู', '₪/دونم/موسم'), tt('מחיר סגור', 'ราคาเหมา', 'سعر مغلق')].join('</th><th>') + '</th></tr></thead><tbody>' + body +
+      '<tr class="tot"><td>' + tt('סה״כ', 'รวม', 'المجموع') + '</td><td>' + num(tA, 0) + '</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td>' + (tA ? money(tP / tA) : '') + '</td><td>' + money(tP) + '</td></tr></tbody></table></body></html>';
+    if (window.Util && typeof Util.exportReport === 'function') Util.exportReport(html, 'scout-plan-' + ui.y + '.html');
+  }
+
+  function open() {
+    if (!isMgr()) { toast('⛔ ' + tt('אין הרשאה', 'ไม่มีสิทธิ์', 'لا صلاحية')); return; }
+    ensureCss();
+    load().then(paint);
+  }
+
+  return { open: open };
+})();

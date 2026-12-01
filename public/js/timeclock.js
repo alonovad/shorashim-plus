@@ -820,10 +820,18 @@ var TimeClock = (function() {
       // ── ניהול צוות (Meckano-style manager→workers) ──
       html += '<button onclick="Team.show();TimeClock.closeMenu()" style="' + menuBtn + 'background:#e8eaf6;">' + tt('👥 הצוות שלי', '👥 ทีมของฉัน', '👥 فريقي') + '</button>';
 
-      // ── דוחות סיור (standalone) ──
-      // Opens the season monitoring grid; the older per-observation reports
-      // (which feed the spray traceability chain) hang off a button inside it.
+      // ── דוחות ניטור (collapsible, open by default) ──
+      // דוחות סיור opens the season monitoring grid; the older per-observation
+      // reports (which feed the spray traceability chain) hang off a button
+      // inside it. תכנון ותמחור פיקוח (scoutplan.js) plans a scout's season
+      // per crop and prices it per dunam from hours and dunams per hour.
+      html += '<div onclick="var d=document.getElementById(\'menuMonitor\');var open=d.style.display!==\'block\';d.style.display=open?\'block\':\'none\';this.classList.toggle(\'open\',open);" class="menu-group-head open">';
+      html += '<span class="mg-label">🔬 ' + tt('דוחות ניטור', 'รายงานการติดตาม', 'تقارير الرصد') + '</span><span class="mg-chev">▸</span>';
+      html += '</div>';
+      html += '<div id="menuMonitor" style="display:block;">';
       html += '<button onclick="PestMonitor.open();TimeClock.closeMenu()" style="' + menuBtn + 'background:#f9fbe7;">' + tt('🔬 דוחות סיור', '🔬 รายงานสำรวจ', '🔬 تقارير الجولات') + '</button>';
+      html += '<button onclick="ScoutPlan.open();TimeClock.closeMenu()" style="' + menuBtn + 'background:#fdf3e7;">' + tt('🧮 תכנון ותמחור פיקוח', '🧮 วางแผนและคิดราคาการติดตาม', '🧮 تخطيط وتسعير الرصد') + '</button>';
+      html += '</div>';
 
       // ── מחלקת תחזוקה (standalone, renamed) ──
       html += '<button onclick="Maintenance.showProjectsList();TimeClock.closeMenu()" style="' + menuBtn + 'background:#efebe9;">' + tt('🔧 מחלקת תחזוקה', '🔧 แผนกซ่อมบำรุง', '🔧 قسم الصيانة') + '</button>';

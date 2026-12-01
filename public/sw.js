@@ -1,4 +1,4 @@
-var CACHE_NAME = 'shorashim-v252';
+var CACHE_NAME = 'shorashim-v253';
 // CDN libs — these never change, safe to cache-first
 var CDN_URLS = [
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js',
@@ -44,6 +44,7 @@ var APP_URLS = [
   '/js/irrigation-sys.js',
   '/js/cropprog.js',
   '/js/opcost.js',
+  '/js/scoutplan.js',
   '/js/weather.js',
   '/js/home.js',
   '/js/knowledge-guides.js',

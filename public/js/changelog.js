@@ -47,6 +47,7 @@ var ChangeLog = (function () {
       ['shorashim-agri-approvals-', tt('אישורי טיפולים', 'การอนุมัติ', 'موافقات')],
       ['shorashim-traps-', tt('מלכודות', 'กับดัก', 'مصائد')],
       ['shorashim-pest-monitor-', tt('ניטור מזיקים', 'ติดตามศัตรูพืช', 'رصد الآفات')],
+      ['shorashim-scout-plan-', tt('תכנון פיקוח מזיקים', 'แผนติดตามศัตรูพืช', 'خطة رصد الآفات')],
       ['shorashim-harvest-', tt('קטיף ומיון', 'เก็บเกี่ยวและคัดแยก', 'القطف والفرز')],
       ['shorashim-shipments-', tt('משלוחים', 'การจัดส่ง', 'الشحنات')],
       ['shorashim-prices', tt('מחירים', 'ราคา', 'الأسعار')],
