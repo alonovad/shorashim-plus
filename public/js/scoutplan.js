@@ -22,6 +22,10 @@
  *   vine   — 15 cm shoots → harvest start + `post`
  *   win    — flowering → end of harvest (orchards such as mango)
  *   dates  — the crop period itself
+ * Under the chart a strip shows dunams under priced monitoring per week (what
+ * is being sold — a dunam of dates costs less scout time than one of field
+ * crops, so it differs from the hours chart). Tapping any week drops a cursor
+ * across all three and lists that week's crops, dunams, hours and scouts.
  * The weekly load chart is compared with one scout's capacity
  * (hours per day × days per week) to say how many scouts the peak needs.
  * Crop types beyond the built-in ones are added in the screen and kept with
@@ -44,7 +48,7 @@ var ScoutPlan = (function () {
   var MODEL_G = { field: 'field', vine: 'vine', win: 'mango', dates: 'date' };
   var SPANK = { field: ['plant', 'harv'], vine: ['start', 'harv'], win: ['start', 'end'], dates: ['cs', 'ce'] };
   var CUSTOM = [];
-  var ui = { y: seasonOf(new Date()), data: null, dirty: false, addT: 'potato', open: {}, cf: null };
+  var ui = { y: seasonOf(new Date()), data: null, dirty: false, addT: 'potato', open: {}, cf: null, cw: null };
 
   function tt(he, th, ar) {
     var lang = (typeof currentLang !== 'undefined') ? currentLang : 'he';
@@ -166,7 +170,7 @@ var ScoutPlan = (function () {
   }
 
   function load() {
-    ui.dirty = false; ui.cf = null;
+    ui.dirty = false; ui.cf = null; ui.cw = null;
     if (typeof DB === 'undefined') { ui.data = defaults(); ui.saved = false; return Promise.resolve(); }
     return DB.read(KEY_PREFIX + ui.y).then(function (res) { ui.saved = !!(res && res.data); ui.data = norm(res && res.data); });
   }
@@ -229,6 +233,11 @@ var ScoutPlan = (function () {
       '.sp-sed .form-input{margin:0;padding:5px 6px;font-size:.8rem;width:auto;}.sp-sed .nmI{width:150px;}' +
       '.sp-sed label{display:inline-flex;gap:3px;align-items:center;white-space:nowrap;}' +
       '.sp-cols{position:relative;height:110px;display:flex;align-items:flex-end;gap:1px;border-bottom:1px solid #222;}' +
+      '.sp-cols.dun{height:70px;}.sp-cols[data-sp-cur],.sp-trk[data-sp-cur]{cursor:crosshair;}' +
+      '.sp-cur{position:absolute;top:0;bottom:0;width:0;border-inline-start:2px solid #111;z-index:3;pointer-events:none;}' +
+      '.sp-max{position:absolute;inset-inline-end:0;top:-15px;font-size:.64rem;color:#555;}' +
+      '.sp-curbox{margin:8px 0 0;padding:8px 12px;background:#f6f5f0;border-radius:8px;font-size:.78rem;line-height:1.6;}.sp-curbox b{font-weight:800;}' +
+      '.sp-curbox .ci{display:inline-block;margin-inline-end:12px;white-space:nowrap;}.sp-curbox .ci i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-inline-end:4px;}' +
       '.sp-col{flex:1;display:flex;flex-direction:column-reverse;height:100%;}.sp-col i{display:block;}' +
       '.sp-cap{position:absolute;inset-inline:0;border-top:2px dashed #e4002b;}.sp-cap em{position:absolute;inset-inline-end:0;top:-17px;font-size:.66rem;color:#e4002b;font-style:normal;background:#fff;padding:0 3px;}' +
       '.sp-leg{display:flex;flex-wrap:wrap;gap:10px;font-size:.7rem;color:#666;margin-top:6px;}.sp-leg i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-inline-end:4px;vertical-align:-1px;}' +
@@ -298,10 +307,10 @@ var ScoutPlan = (function () {
     D.rows.forEach(function (r, i) {
       if (!r.on) return;
       var open = ui.open[r.id], subs = r.subs || [];
-      h += '<div class="sp-row cl" data-sp-tog="' + i + '"><div class="nm">' + (open ? '▾ ' : '▸ ') + '<span id="spN' + i + '">' + esc(rowName(r)) + '</span> <small>(' + subs.length + ')</small></div><div class="sp-trk" id="spT' + i + '"></div></div>';
+      h += '<div class="sp-row cl"><div class="nm" data-sp-tog="' + i + '">' + (open ? '▾ ' : '▸ ') + '<span id="spN' + i + '">' + esc(rowName(r)) + '</span> <small>' + num(r.area, 0) + ' ' + tt('ד׳', 'ดูนัม', 'دونم') + ' · ' + subs.length + '</small></div><div class="sp-trk" data-sp-cur="1" id="spT' + i + '"></div></div>';
       if (!open) return;
       h += '<div class="sp-subs">' + subs.map(function (sb, j) {
-        return '<div class="sp-row sub"><div class="nm" id="spSN' + i + '_' + j + '">' + esc(sb.name || '—') + '</div><div class="sp-trk" id="spT' + i + '_' + j + '"></div></div>';
+        return '<div class="sp-row sub"><div class="nm" id="spSN' + i + '_' + j + '">' + esc(sb.name || '—') + '</div><div class="sp-trk" data-sp-cur="1" id="spT' + i + '_' + j + '"></div></div>';
       }).join('') + subs.map(function (sb, j) {
         var a = 'data-sp-sub="' + i + ':' + j + '"', x = subSpan(r, sb);
         return '<div class="sp-sed"><input class="form-input nmI" ' + a + ' data-sp-f="name" value="' + esc(sb.name) + '" placeholder="' + tt('שם הפס', 'ชื่อแถบ', 'اسم الشريط') + '">' +
@@ -376,7 +385,9 @@ var ScoutPlan = (function () {
         '<div class="sp-kpi"><b id="spKs"></b><span>' + tt('פקחים נדרשים בשיא', 'จำนวนผู้ตรวจที่ต้องการ', 'المراقبون المطلوبون في الذروة') + '</span></div></div>' +
       '<p class="sp-ins" id="spIns"></p>' +
       '<div class="sp-h">' + tt('לוח העונה', 'ตารางฤดู', 'جدول الموسم') + '</div><div id="spGantt">' + ganttHtml() + '</div>' +
-      '<div class="sp-row" style="border:0;margin-top:8px;"><div class="nm sp-muted">' + tt('שעות בשבוע', 'ชม./สัปดาห์', 'ساعات أسبوعياً') + '</div><div class="sp-cols" id="spCols"></div></div><div class="sp-leg" id="spLeg"></div>' +
+      '<div class="sp-row" style="border:0;margin-top:8px;"><div class="nm sp-muted">' + tt('דונם בניטור', 'ดูนัมที่ติดตาม', 'دونم قيد الرصد') + '</div><div class="sp-cols dun" data-sp-cur="1" id="spDun"></div></div>' +
+      '<div class="sp-row" style="border:0;margin-top:14px;"><div class="nm sp-muted">' + tt('שעות בשבוע', 'ชม./สัปดาห์', 'ساعات أسبوعياً') + '</div><div class="sp-cols" data-sp-cur="1" id="spCols"></div></div>' +
+      '<div class="sp-curbox" id="spCurBox"></div><div class="sp-leg" id="spLeg"></div>' +
       '<div class="sp-h">' + tt('הנחות תמחור', 'สมมติฐานราคา', 'افتراضات التسعير') + '</div><div class="sp-par">' + par + '</div>' +
       '<div class="sp-wrap"><table class="sp-tbl"><thead><tr>' + head.map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr></thead><tbody>' + rows + '</tbody>' +
         '<tfoot><tr><td></td><td>' + tt('סה״כ', 'รวม', 'المجموع') + '</td><td class="n" id="spFa"></td><td></td><td></td><td></td><td></td><td></td><td class="n" id="spFh"></td><td></td><td class="n" id="spFd"></td><td class="n" id="spFp"></td><td></td></tr></tfoot></table></div>' +
@@ -452,6 +463,13 @@ var ScoutPlan = (function () {
       }
       var cd = t.getAttribute && t.getAttribute('data-sp-cdel');
       if (cd) { CUSTOM = CUSTOM.filter(function (c) { return c.k !== cd; }); ui.data.custom = CUSTOM; if (ui.addT === cd) ui.addT = 'potato'; markDirty(); paint(); return; }
+      var cz = t.closest && t.closest('[data-sp-cur]');
+      if (cz) {
+        // RTL: day 0 sits at the right edge of every track.
+        var rc = cz.getBoundingClientRect(), fr = (rc.right - e.clientX) / rc.width;
+        ui.cw = Math.min(NW - 1, Math.max(0, Math.floor(fr * SPAN / 7))); update(); return;
+      }
+      if (t.getAttribute && t.getAttribute('data-sp-curx') != null) { ui.cw = null; update(); return; }
       var tg = t.closest && t.closest('[data-sp-tog]');
       if (tg) { var rr = ui.data.rows[Number(tg.getAttribute('data-sp-tog'))]; ui.open[rr.id] = !ui.open[rr.id]; paint(); }
     });
@@ -564,15 +582,18 @@ var ScoutPlan = (function () {
     // gantt tracks: crop period behind, priced sub-bars stacked in lanes;
     // an open crop also draws every sub-bar on its own line.
     var grid = gridHtml();
+    if (ui.cw != null && ui.cw >= NW) ui.cw = null;
+    var curHtml = ui.cw == null ? '' : '<span class="sp-cur" style="inset-inline-start:' + pct(ui.cw * 7 + 3.5) + '%"></span>';
     D.rows.forEach(function (r, i) {
       var trk = document.getElementById('spT' + i); if (!trk) return;
       var col = COL[T[r.t].g], sk = spanKeys(r), cs = pct(off(r[sk[0]])), ce = pct(off(r[sk[1]]) + 1);
       var crop = ce > cs ? '<span class="sp-cb" style="inset-inline-start:' + cs + '%;width:' + (ce - cs) + '%;background:' + col + '"></span>' : '';
       var iv = ivs(r), n = Math.max(1, iv.length), lane = Math.max(5, Math.floor(24 / n));
-      trk.innerHTML = grid + crop + iv.map(function (x, k) { return barHtml(x, col, 3 + k * lane, lane - 1, n <= 2 ? x[2] : '', false); }).join('');
+      var dl = num(r.area, 0) + ' ' + tt('ד׳', 'ดูนัม', 'دونم');
+      trk.innerHTML = grid + crop + iv.map(function (x, k) { return barHtml(x, col, 3 + k * lane, lane - 1, n <= 2 ? (k ? x[2] : dl + (x[2] ? ' · ' + x[2] : '')) : (k ? '' : dl), false); }).join('') + curHtml;
       (r.subs || []).forEach(function (sb, j) {
         var st = document.getElementById('spT' + i + '_' + j); if (!st) return;
-        st.innerHTML = grid + crop + barHtml(subSpan(r, sb), col, 3, 14, sb.pr ? '₪' : '', !sb.pr);
+        st.innerHTML = grid + crop + barHtml(subSpan(r, sb), col, 3, 14, sb.pr ? '₪' : '', !sb.pr) + curHtml;
       });
     });
 
@@ -582,7 +603,31 @@ var ScoutPlan = (function () {
       return '<div class="sp-col" title="' + dm(j * 7) + ': ' + num(wk[j], 0) + '">' + act.map(function (a) {
         var v = a[1].wk[j]; return v ? '<i style="height:' + (v / top * 100) + '%;background:' + COL[T[a[0].t].g] + '"></i>' : '';
       }).join('') + '</div>';
-    }).join('') + (cap ? '<div class="sp-cap" style="bottom:' + (cap / top * 100) + '%"><em>' + tt('פקח אחד', 'ผู้ตรวจ 1 คน', 'مراقب واحد') + ': ' + num(cap, 0) + '</em></div>' : '');
+    }).join('') + (cap ? '<div class="sp-cap" style="bottom:' + (cap / top * 100) + '%"><em>' + tt('פקח אחד', 'ผู้ตรวจ 1 คน', 'مراقب واحد') + ': ' + num(cap, 0) + '</em></div>' : '') + curHtml;
+
+    // dunams under priced monitoring per week, stacked by crop
+    var dw = []; for (var q = 0; q < NW; q++) dw.push(0);
+    act.forEach(function (a) { a[1].wk.forEach(function (v, j) { if (v) dw[j] += Number(a[0].area) || 0; }); });
+    var dmax = Math.max.apply(null, dw), dtop = (dmax || 1) * 1.08;
+    document.getElementById('spDun').innerHTML = wk.map(function (_, j) {
+      return '<div class="sp-col" title="' + dm(j * 7) + ': ' + num(dw[j], 0) + '">' + act.map(function (a) {
+        return a[1].wk[j] ? '<i style="height:' + ((Number(a[0].area) || 0) / dtop * 100) + '%;background:' + COL[T[a[0].t].g] + ';opacity:.75"></i>' : '';
+      }).join('') + '</div>';
+    }).join('') + (dmax ? '<span class="sp-max">' + tt('שיא', 'สูงสุด', 'ذروة') + ' ' + num(dmax, 0) + ' ' + tt('ד׳', 'ดูนัม', 'دونم') + '</span>' : '') + curHtml;
+
+    // cursor readout
+    var cb = document.getElementById('spCurBox');
+    if (ui.cw == null) cb.innerHTML = '<span class="sp-muted">' + tt('לחצו על שבוע בלוח או בגרפים לפירוט: גידולים פעילים, דונמים, שעות ופקחים.', 'กดที่สัปดาห์เพื่อดูรายละเอียด', 'اضغط على أسبوع للتفاصيل') + '</span>';
+    else {
+      var cw = ui.cw, live = act.filter(function (a) { return a[1].wk[cw]; });
+      cb.innerHTML = '<b>' + tt('שבוע של', 'สัปดาห์ของ', 'أسبوع') + ' ' + dm(cw * 7) + '</b> · ' +
+        (live.length ? live.map(function (a) {
+          return '<span class="ci"><i style="background:' + COL[T[a[0].t].g] + '"></i>' + esc(rowName(a[0])) + ' — ' + num(a[0].area, 0) + ' ' + tt('ד׳', 'ดูนัม', 'دونم') + ', ' + num(a[1].wk[cw], 1) + ' ' + tt('שעות', 'ชม.', 'ساعات') + '</span>';
+        }).join('') : tt('אין ניטור בשבוע זה', 'ไม่มีการติดตาม', 'لا رصد هذا الأسبوع')) +
+        '<br><b>' + tt('סה״כ', 'รวม', 'المجموع') + ': ' + num(dw[cw], 0) + ' ' + tt('ד׳', 'ดูนัม', 'دونم') + ' · ' + num(wk[cw], 1) + ' ' + tt('שעות', 'ชม.', 'ساعات') +
+        ' · ' + (cap ? Math.max(wk[cw] ? 1 : 0, Math.ceil(wk[cw] / cap - 1e-9)) : '—') + ' ' + tt('פקחים', 'ผู้ตรวจ', 'مراقبون') + '</b> ' +
+        '<button class="sp-x" data-sp-curx="1" title="' + tt('נקה', 'ล้าง', 'مسح') + '">✕</button>';
+    }
     var gs = {}; act.forEach(function (a) { gs[T[a[0].t].g] = 1; });
     document.getElementById('spLeg').innerHTML = Object.keys(gs).map(function (g) { return '<span><i style="background:' + COL[g] + '"></i>' + grpName(g) + '</span>'; }).join('') +
       '<span><i style="background:#888;opacity:.25"></i>' + tt('תקופת הגידול', 'ช่วงปลูก', 'فترة المحصول') + '</span>' +
