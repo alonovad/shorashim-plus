@@ -627,7 +627,8 @@ var Satellite = (function () {
     var list = farmPlots(), to = today();
     var groups = {};
     list.forEach(function (p) {
-      var f = D.fetched[p.id];
+      // a plot with no readings yet starts from scratch, even if an earlier call came back empty
+      var f = series(p.id).length ? D.fetched[p.id] : null;
       var from = f ? addDays(f, -OVERLAP_DAYS) : addDays(to, -FIRST_DAYS);
       if (from >= to) return;
       (groups[from] = groups[from] || []).push(p);

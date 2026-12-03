@@ -1572,6 +1572,17 @@ exports.sentinelNdvi = onCall(
     const one = async (p) => {
       const geometry = geomOf(p);
       if (!geometry) return [String(p.id), { err: "no polygon" }];
+      // The Statistical API counts every pixel of the polygon's bounding box
+      // and reports those outside the polygon as no-data. A plot drawn on a
+      // diagonal fills well under half of its box, so the clear share must be
+      // measured against the polygon, not the box.
+      const polys = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
+      let bw = 180, bs = 90, be = -180, bn = -90, pa = 0;
+      polys.forEach((pg) => { const r = pg[0]; let a2 = 0;
+        for (let k = 0; k < r.length - 1; k++) { a2 += r[k][0] * r[k + 1][1] - r[k + 1][0] * r[k][1];
+          bw = Math.min(bw, r[k][0]); be = Math.max(be, r[k][0]); bs = Math.min(bs, r[k][1]); bn = Math.max(bn, r[k][1]); }
+        pa += Math.abs(a2) / 2; });
+      const fill = Math.min(1, Math.max(0.05, (be - bw) * (bn - bs) > 0 ? pa / ((be - bw) * (bn - bs)) : 1));
       const req = {
         input: {
           bounds: { geometry, properties: { crs: "http://www.opengis.net/def/crs/OGC/1.3/CRS84" } },
@@ -1598,12 +1609,13 @@ exports.sentinelNdvi = onCall(
         if (!o || !o.ndvi || iv.error) return;
         const sv = (o.ndvi.bands.B0 || {}).stats || {}, sm = ((o.ndmi || {}).bands || {}).B0 || {};
         const n = Number(sv.sampleCount) || 0, nd = Number(sv.noDataCount) || 0;
-        if (!n || (n - nd) / n < 0.5 || !isFinite(Number(sv.mean))) return;
+        const clear = n ? Math.min(1, (n - nd) / n / fill) : 0;
+        if (!n || clear < 0.5 || !isFinite(Number(sv.mean))) return;
         pts.push({
           d: String(iv.interval.from).slice(0, 10),
           v: Math.round(Number(sv.mean) * 1000) / 1000,
           m: isFinite(Number((sm.stats || {}).mean)) ? Math.round(Number(sm.stats.mean) * 1000) / 1000 : null,
-          c: Math.round((n - nd) / n * 100) / 100
+          c: Math.round(clear * 100) / 100
         });
       });
       return [String(p.id), { pts }];
