@@ -277,6 +277,9 @@ var ScoutPlan = (function () {
       '.sp-tog{grid-column:1/-1;justify-self:start;border:1px solid #d7cfbf;background:#fff;border-radius:7px;padding:3px 8px;font-family:inherit;font-size:.7rem;cursor:pointer;color:#7a4a12;}' +
       '.sp-key{display:grid;grid-template-columns:repeat(2,minmax(64px,1fr));gap:3px 5px;font-size:.62rem;color:#666;min-width:150px;}' +
       '.sp-key label{display:flex;flex-direction:column;gap:1px;}.sp-key .form-input{padding:4px 5px;font-size:.8rem;}.sp-key .kd{grid-column:1/-1;font-size:.64rem;color:#2d6a4f;font-weight:600;}' +
+      '.sp-tbl input.sp-sm{width:84px!important;min-width:84px;max-width:none!important;padding:6px 6px!important;text-align:center;-moz-appearance:textfield;}' +
+      '.sp-tbl input.sp-sm::-webkit-outer-spin-button,.sp-tbl input.sp-sm::-webkit-inner-spin-button{-webkit-appearance:none;margin:0;}' +
+      '.sp-tbl td.sp-num{min-width:92px;}' +
       '.sp-sm{width:70px;}.sp-bar2{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0;}' +
       '.sp-bar2 .form-input{margin:0;width:auto;padding:7px 9px;font-size:.82rem;}' +
       '.sp-cf{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px 12px;background:#fdf3e7;border-radius:10px;padding:10px;margin:6px 0;}' +
@@ -397,10 +400,10 @@ var ScoutPlan = (function () {
         '<td><input type="checkbox" ' + rk(i, 'on') + (r.on ? ' checked' : '') + '></td>' +
         '<td><div class="sp-crop" style="border-color:' + COL[t.g] + '">' + esc(t.name) + '<small>' + esc(t.pests) + '</small></div>' +
           '<input class="form-input" style="margin-top:3px;width:130px;" placeholder="' + tt('משק / חלקה', 'ฟาร์ม / แปลง', 'مزرعة / قطعة') + '" ' + rk(i, 'label') + ' value="' + esc(r.label) + '"></td>' +
-        '<td>' + numIn(i, 'area', r.area, 1) + '</td><td>' + winCell(r, i) + '</td>' +
-        '<td>' + numIn(i, 'vpw', r.vpw, 0.5) + '</td><td>' + keyCell(r, i) + '</td>' +
+        '<td class="sp-num">' + numIn(i, 'area', r.area, 1) + '</td><td>' + winCell(r, i) + '</td>' +
+        '<td class="sp-num">' + numIn(i, 'vpw', r.vpw, 0.5) + '</td><td>' + keyCell(r, i) + '</td>' +
         ['h', 'w', 's'].map(function (k) { return '<td class="n" id="spO' + i + k + '"></td>'; }).join('') +
-        (dun ? '<td>' + numIn(i, 'rate', Number(r.rate) || 0, 0.5) + '<div class="sp-muted" id="spO' + i + 'm"></div></td>' : '<td class="n" id="spO' + i + 'r"></td>') +
+        (dun ? '<td class="sp-num">' + numIn(i, 'rate', Number(r.rate) || 0, 0.5) + '<div class="sp-muted" id="spO' + i + 'm"></div></td>' : '<td class="n" id="spO' + i + 'r"></td>') +
         ['q', 'v', 'd', 'p'].map(function (k) { return '<td class="n" id="spO' + i + k + '"></td>'; }).join('') +
         '<td><button class="sp-x" data-no-sticky data-sp-del="' + i + '" title="' + tt('הסר', 'ลบ', 'حذف') + '">✕</button></td></tr>';
     }).join('');
