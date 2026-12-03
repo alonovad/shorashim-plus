@@ -34,6 +34,15 @@
  *            then a result: closed price ÷ season hours.
  * Either way the year's vehicle cost (params.veh × params.cars, ~₪70,000 a
  * car) is set against the income to show what is left, in total and per hour.
+ * Active dunams from the satellite (🛰️ panel): for the field-crop plots of
+ * the chosen farms, each plot's Sentinel-2 NDVI series over a period (the
+ * season before the plan's, by default) says whether it was grown: active
+ * when its peak NDVI ≥ peak and rises ≥ rise over its own low, with the
+ * green spell (first and last date above half way) as its season. The series
+ * come from the satellite screen's cache, appData/shorashim-sentinel-<farmId>
+ * (satellite.js); missing ones are fetched with the same sentinelNdvi
+ * function and merged back into that cache the same way. Totals by crop can
+ * then replace the plan's areas, and optionally its dates.
  * The weekly load chart is compared with one scout's capacity
  * (hours per day × days per week) to say how many scouts the peak needs.
  * Crop types beyond the built-in ones are added in the screen and kept with
@@ -56,7 +65,10 @@ var ScoutPlan = (function () {
   var MODEL_G = { field: 'field', vine: 'vine', win: 'mango', dates: 'date' };
   var SPANK = { field: ['plant', 'harv'], vine: ['start', 'harv'], win: ['start', 'end'], dates: ['cs', 'ce'] };
   var CUSTOM = [];
-  var ui = { y: seasonOf(new Date()), data: null, dirty: false, addT: 'potato', open: {}, cf: null, cw: null };
+  var ui = { y: seasonOf(new Date()), data: null, dirty: false, addT: 'potato', open: {}, cf: null, cw: null, sat: null };
+  var SAT_PREFIX = 'shorashim-sentinel-', SAT_KEEP_DAYS = 760;
+  var TREE_CROPS = ['תמר', 'מנגו', 'גפן', 'פרדס', 'אבוקדו', 'זית', 'רימון']; // DATA KEY: app crop_type values that are orchards
+  var APP_TO_TYPE = { 'בצל': 'onion', 'שום': 'garlic', 'תירס': 'corn', 'תפו״א': 'potato', 'תפוח אדמה': 'potato', 'דלעת': 'pumpkin' }; // DATA KEY
 
   function tt(he, th, ar) {
     var lang = (typeof currentLang !== 'undefined') ? currentLang : 'he';
@@ -239,6 +251,11 @@ var ScoutPlan = (function () {
       '.sp-kpi{padding:8px 10px;border-inline-start:1px solid #e2e0d8;}.sp-kpi:first-child{border-inline-start:0;padding-inline-start:0;}' +
       '.sp-kpi b{display:block;font-size:1.45rem;font-weight:800;line-height:1.15;white-space:nowrap;}.sp-kpi span{font-size:.72rem;color:#666;}' +
       '.sp-econ{display:flex;flex-wrap:wrap;gap:6px 18px;background:#eef6f1;border:1px solid #cfe3d6;border-radius:8px;padding:8px 12px;margin:0 0 8px;font-size:.8rem;}.sp-econ b{font-size:.95rem;}.sp-econ .neg{color:#b3261e;}' +
+      '.sp-sat{border:1.5px solid #cfe3d6;border-radius:12px;padding:10px 12px;margin:6px 0 10px;background:#f8fbf9;}' +
+      '.sp-satf{display:flex;flex-wrap:wrap;gap:6px 14px;margin:8px 0;font-size:.8rem;}.sp-satf label{display:inline-flex;gap:4px;align-items:center;}' +
+      '.sp-satp{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;}.sp-satp label{display:flex;flex-direction:column;font-size:.7rem;color:#555;gap:2px;}.sp-satp .form-input{margin:0;padding:6px 7px;font-size:.84rem;width:auto;}' +
+      '.sp-sat .sp-tbl select.form-input{margin:0;padding:4px 6px;font-size:.78rem;width:auto;}.sp-satsub td{font-size:.7rem;color:#555;background:#fcfcfa;}' +
+      '.sp-satprev{margin-top:10px;padding:10px;border:2px solid #2f6b4f;border-radius:10px;background:#f4faf6;}.sp-satprev .sp-tbl{min-width:640px;}.sp-up{color:#1b7a3a;}.sp-dn{color:#b3261e;}.sp-ghost{background:#fff!important;color:#333!important;border:1px solid #bbb!important;}' +
       '.sp-ins{background:#f6f5f0;border-inline-start:4px solid #b8661a;padding:8px 12px;font-size:.85rem;margin:0 0 10px;}' +
       '.sp-h{font-weight:800;font-size:.95rem;margin:14px 0 6px;}' +
       '.sp-row{display:grid;grid-template-columns:130px minmax(0,1fr);align-items:center;border-bottom:1px solid #eee;}' +
@@ -419,7 +436,9 @@ var ScoutPlan = (function () {
 
     modal('<h2>🧮 ' + tt('תכנון ותמחור פיקוח מזיקים', 'วางแผนและคิดราคาการติดตามศัตรูพืช', 'تخطيط وتسعير رصد الآفات') + '</h2>' +
       '<div class="sp-bar2"><button class="sp-btn ghost" id="spPrev" data-no-sticky title="' + tt('עונה קודמת', 'ฤดูก่อน', 'الموسم السابق') + '">→</button><b>' + tt('עונה', 'ฤดู', 'موسم') + ' ' + ui.y + '/' + String(ui.y + 1).slice(2) + '</b><button class="sp-btn ghost" id="spNext" data-no-sticky title="' + tt('עונה הבאה', 'ฤดูถัดไป', 'الموسم التالي') + '">←</button>' +
+        '<button class="sp-btn ghost" id="spSat" data-no-sticky>🛰️ ' + tt('דונם פעיל מלוויין', 'พื้นที่จริงจากดาวเทียม', 'دونم نشط من القمر') + '</button>' +
         (ui.saved ? '' : '<span class="sp-muted">' + tt('תוכנית דוגמה — עדיין לא נשמרה לעונה זו', 'แผนตัวอย่าง ยังไม่บันทึก', 'خطة نموذجية — لم تُحفظ بعد') + '</span>') + '</div>' +
+      (ui.sat ? satHtml() : '') +
       '<div class="sp-kpis"><div class="sp-kpi"><b id="spKt"></b><span>' + tt('מחיר סגור לעונה, כל הגידולים', 'ราคาเหมาทั้งฤดู', 'السعر المغلق للموسم') + '</span></div>' +
         '<div class="sp-kpi"><b id="spKh"></b><span id="spKhL"></span></div><div class="sp-kpi"><b id="spKp"></b><span id="spKpL"></span></div>' +
         '<div class="sp-kpi"><b id="spKs"></b><span>' + tt('פקחים נדרשים בשיא', 'จำนวนผู้ตรวจที่ต้องการ', 'المراقبون المطلوبون في الذروة') + '</span></div></div>' +
@@ -534,6 +553,23 @@ var ScoutPlan = (function () {
       ui.y += d; load().then(paint);
     }
     document.getElementById('spPrev').addEventListener('click', function () { season(-1); });
+    document.getElementById('spSat').addEventListener('click', function () { if (ui.sat) ui.sat = null; else satInit(); paint(); });
+    if (ui.sat) {
+      var sr = document.getElementById('spSatRun'); if (sr) sr.addEventListener('click', satRun);
+      var sa = document.getElementById('spSatApply'); if (sa) sa.addEventListener('click', satApply);
+      var sv = document.getElementById('spSatReview'); if (sv) sv.addEventListener('click', function () { ui.sat.prev = satPlan(); paint(); });
+      var sc = document.getElementById('spSatCancel'); if (sc) sc.addEventListener('click', function () { ui.sat.prev = null; paint(); });
+      box.querySelectorAll('[data-sat-pa]').forEach(function (el) { el.addEventListener('change', function () { ui.sat.prev[+el.getAttribute('data-sat-pa')].useA = el.checked; }); });
+      box.querySelectorAll('[data-sat-pd]').forEach(function (el) { el.addEventListener('change', function () { ui.sat.prev[+el.getAttribute('data-sat-pd')].useD = el.checked; }); });
+      box.querySelectorAll('[data-sat-farm]').forEach(function (el) { el.addEventListener('change', function () { ui.sat.on[el.getAttribute('data-sat-farm')] = el.checked; }); });
+      box.querySelectorAll('[data-sat]').forEach(function (el) { el.addEventListener('change', function () {
+        var k = el.getAttribute('data-sat');
+        ui.sat[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? (Number(el.value) || 0) : el.value;
+        if ((k === 'peak' || k === 'rise') && ui.sat.res) { ui.sat.res = null; ui.sat.prev = null; toast(tt('הסף השתנה — לחצו בדוק שוב', 'เปลี่ยนเกณฑ์ — ตรวจอีกครั้ง', 'تغيّر الحد — افحص مجدداً')); paint(); }
+      }); });
+      box.querySelectorAll('[data-sat-target]').forEach(function (el) { el.addEventListener('change', function () { ui.sat.target[el.getAttribute('data-sat-target')] = el.value; if (ui.sat.prev) { ui.sat.prev = null; paint(); } }); });
+      box.querySelectorAll('[data-sat-crop]').forEach(function (el) { el.addEventListener('click', function () { var k = el.getAttribute('data-sat-crop'); ui.sat.openCrop[k] = !ui.sat.openCrop[k]; paint(); }); });
+    }
     document.getElementById('spNext').addEventListener('click', function () { season(1); });
     document.getElementById('spAddT').addEventListener('change', function () {
       ui.addT = this.value;
@@ -581,6 +617,229 @@ var ScoutPlan = (function () {
         if (s) s.value = toIso(x[0]); if (e) e.value = toIso(x[1]);
       });
     });
+  }
+
+  // ── active dunams from the satellite ──
+  function satFarms() {
+    var S = window.SprayStore || {}, M = window.MapAccess;
+    var list = M && M.listPlotsWithRings ? M.listPlotsWithRings() : [];
+    var by = {};
+    list.forEach(function (p) {
+      if (!p.farmId || !p.rings || !p.rings.length || TREE_CROPS.indexOf(p.crop) >= 0) return;
+      (by[p.farmId] = by[p.farmId] || []).push(p);
+    });
+    var names = {}; (S.getFarms ? S.getFarms() : []).forEach(function (f) { names[f.id] = f.name; });
+    return Object.keys(by).map(function (id) { return { id: id, name: names[id] || ('#' + id), plots: by[id] }; })
+      .sort(function (a, b) { return b.plots.length - a.plots.length; });
+  }
+  function satInit() {
+    var on = {};
+    // farms whose field plots carry a crop name; plots with none are often orchards not yet named
+    satFarms().forEach(function (f) { on[f.id] = f.plots.some(function (p) { return !!p.crop; }); });
+    ui.sat = { from: iso(ui.y - 1, 9, 1), to: iso(ui.y, 8, 31), on: on, peak: 0.4, rise: 0.2, res: null, busy: false, prev: null, target: {}, openCrop: {} };
+  }
+  function todayIso() { return new Date().toISOString().slice(0, 10); }
+  function satDoc(d) {
+    d = d && typeof d === 'object' ? d : {};
+    return { plots: d.plots && typeof d.plots === 'object' ? d.plots : {}, fetched: d.fetched && typeof d.fetched === 'object' ? d.fetched : {}, updated: d.updated || 0, by: d.by || '' };
+  }
+  // Loads each chosen farm's cached series, fetches what the period lacks,
+  // merges it into the cache as the satellite screen does, then classifies.
+  function satRun() {
+    var st = ui.sat; if (!st || st.busy || typeof DB === 'undefined') return;
+    var fs = satFarms().filter(function (f) { return st.on[f.id]; });
+    if (!fs.length) { toast('⚠️ ' + tt('בחרו לפחות משק אחד', 'เลือกอย่างน้อยหนึ่งฟาร์ม', 'اختر مزرعة واحدة على الأقل')); return; }
+    if (!(st.from < st.to)) { toast('⚠️ ' + tt('תאריך ההתחלה צריך להיות לפני הסוף', 'วันเริ่มต้องก่อนวันสิ้นสุด', 'يجب أن يسبق البدء النهاية')); return; }
+    st.busy = true; st.res = null; st.prev = null; paint();
+    var today = todayIso(), end = st.to < today ? st.to : today, docs = {}, errs = 0, quota = false;
+    var fn = (typeof firebase !== 'undefined' && firebase.app && firebase.app().functions) ? firebase.app().functions('us-central1').httpsCallable('sentinelNdvi', { timeout: 125000 }) : null;
+    var chain = Promise.resolve();
+    fs.forEach(function (f) {
+      chain = chain.then(function () { return DB.loadAsync(SAT_PREFIX + f.id); }).then(function (d) {
+        var D = satDoc(d); docs[f.id] = D;
+        var need = f.plots.filter(function (p) {
+          var pts = D.plots[p.id] || [];
+          if (!pts.length) return true;
+          return pts[0].d > addDays(st.from, 20) || pts[pts.length - 1].d < addDays(end, -20);
+        });
+        if (!need.length || !fn) return;
+        var jobs = [];
+        for (var i = 0; i < need.length; i += 30) jobs.push(need.slice(i, i + 30));
+        var c2 = Promise.resolve(), got = false;
+        jobs.forEach(function (g) {
+          c2 = c2.then(function () {
+            return fn({ from: st.from, to: today, plots: g.map(function (p) {
+              return { id: p.id, rings: p.rings.map(function (r) { return r.map(function (q) { return [Number(q.lng), Number(q.lat)]; }); }) };
+            }) }).then(function (res) {
+              var out = (res && res.data && res.data.plots) || {};
+              g.forEach(function (p) {
+                var r = out[String(p.id)];
+                if (!r || r.err) { errs++; if (r && r.err === 'quota') quota = true; return; }
+                var byD = {};
+                (D.plots[p.id] || []).forEach(function (q) { byD[q.d] = q; });
+                (r.pts || []).forEach(function (q) { byD[q.d] = q; });
+                var keepFrom = addDays(today, -SAT_KEEP_DAYS);
+                D.plots[p.id] = Object.keys(byD).sort().filter(function (x) { return x >= keepFrom; }).map(function (x) { return byD[x]; });
+                D.fetched[p.id] = today; got = true;
+              });
+            }, function () { errs += g.length; });
+          });
+        });
+        return c2.then(function () {
+          if (!got || !isMgr()) return;
+          D.updated = Date.now(); D.by = (window.currentUser || {}).name || '';
+          var clean = JSON.parse(JSON.stringify(D));
+          return (DB.saveAsync ? DB.saveAsync(SAT_PREFIX + f.id, clean) : Promise.resolve(DB.save(SAT_PREFIX + f.id, clean))).catch(function () {});
+        });
+      });
+    });
+    chain.then(function () {
+      st.busy = false; st.res = satClassify(fs, docs);
+      if (quota) toast('⚠️ ' + tt('נגמרה המכסה החודשית של Copernicus — חלק מהחלקות בלי נתונים', 'โควตาหมด', 'نفدت الحصة'));
+      else if (errs) toast('⚠️ ' + errs + ' ' + tt('חלקות לא נמשכו מהלוויין', 'แปลงดึงไม่ได้', 'قطع لم تُجلب'));
+      paint();
+    }, function (e) { st.busy = false; toast('❌ ' + String((e && e.message) || e)); paint(); });
+  }
+  function satClassify(fs, docs) {
+    var st = ui.sat, out = [];
+    fs.forEach(function (f) {
+      var D = docs[f.id] || satDoc(null);
+      f.plots.forEach(function (p) {
+        var pts = (D.plots[p.id] || []).filter(function (q) { return q.d >= st.from && q.d <= st.to && (q.c == null || q.c >= 0.8) && isFinite(q.v); });
+        var row = { farm: f.name, id: p.id, name: p.name || String(p.id), crop: p.crop || '?', area: p.declared || p.measured || 0, n: pts.length };
+        if (pts.length < 6) { row.state = 'nodata'; out.push(row); return; }
+        // median of three smooths single noisy passes
+        var v = pts.map(function (q, i) { var a = [pts[Math.max(0, i - 1)].v, q.v, pts[Math.min(pts.length - 1, i + 1)].v].sort(function (x, y) { return x - y; }); return a[1]; });
+        var lo = Math.min.apply(null, v), hi = Math.max.apply(null, v), ih = v.indexOf(hi);
+        row.lo = lo; row.hi = hi; row.peakD = pts[ih].d;
+        row.state = (hi >= st.peak && hi - lo >= st.rise) ? 'active' : 'idle';
+        if (row.state === 'active') {
+          var half = lo + (hi - lo) / 2, i0 = ih, i1 = ih;
+          while (i0 > 0 && v[i0 - 1] >= half) i0--;
+          while (i1 < v.length - 1 && v[i1 + 1] >= half) i1++;
+          row.g0 = pts[i0].d; row.g1 = pts[i1].d;
+          // separate green spells of three passes or more = cycles
+          var cyc = 0, run = 0;
+          v.forEach(function (x) { if (x >= half) { run++; if (run === 3) cyc++; } else run = 0; });
+          row.cycles = cyc;
+        }
+        out.push(row);
+      });
+    });
+    return out;
+  }
+  function satGroups() {
+    var g = {};
+    (ui.sat.res || []).forEach(function (r) {
+      var k = r.crop || '?';
+      var o = g[k] = g[k] || { crop: k, plots: [], reg: 0, act: 0, nod: 0, g0: [], g1: [] };
+      o.plots.push(r); o.reg += r.area;
+      if (r.state === 'active') { o.act += r.area; o.g0.push(r.g0); o.g1.push(r.g1); }
+      if (r.state === 'nodata') o.nod += r.area;
+    });
+    return Object.keys(g).map(function (k) {
+      var o = g[k]; o.g0.sort(); o.g1.sort();
+      o.m0 = o.g0.length ? o.g0[Math.floor(o.g0.length / 2)] : null;
+      o.m1 = o.g1.length ? o.g1[Math.floor(o.g1.length / 2)] : null;
+      if (!(k in ui.sat.target)) ui.sat.target[k] = APP_TO_TYPE[k] || '';
+      return o;
+    }).sort(function (a, b) { return b.act - a.act; });
+  }
+  function fmtDate(d) { var m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? m[3] + '/' + m[2] + '/' + m[1].slice(2) : '—'; }
+  function satHtml() {
+    var st = ui.sat; if (!st) return '';
+    var fs = satFarms(), T = types();
+    var h = '<div class="sp-sat"><div class="sp-h" style="margin-top:0">🛰️ ' + tt('דונם פעיל מהלוויין (NDVI)', 'พื้นที่ที่ปลูกจริงจากดาวเทียม', 'الدونمات النشطة من القمر الصناعي') + '</div>' +
+      '<div class="sp-muted">' + tt('לכל חלקת גד״ש במשקים שנבחרו נבדקת סדרת ה-NDVI של Sentinel-2 בתקופה. חלקה נחשבת מעובדת אם ה-NDVI שלה הגיע לסף ועלה מעל השפל שלה. בסוף אתם מחליטים אם להשתמש במספרים.', 'ตรวจ NDVI ของแต่ละแปลงในช่วงเวลา', 'فحص NDVI لكل قطعة خلال الفترة') + '</div>' +
+      '<div class="sp-satf">' + fs.map(function (f) {
+        return '<label><input type="checkbox" data-sat-farm="' + esc(f.id) + '"' + (st.on[f.id] ? ' checked' : '') + '>' + esc(f.name) + ' <span class="sp-muted">(' + f.plots.length + ')</span></label>';
+      }).join('') + (fs.length ? '' : '<span class="sp-muted">' + tt('אין חלקות גד״ש עם גבולות במפה', 'ไม่มีแปลงพืชไร่ที่มีขอบเขต', 'لا قطع حقلية بحدود') + '</span>') + '</div>' +
+      '<div class="sp-satp"><label>' + tt('מ־', 'จาก', 'من') + '<input class="form-input" type="date" data-sat="from" value="' + esc(st.from) + '"></label>' +
+        '<label>' + tt('עד', 'ถึง', 'إلى') + '<input class="form-input" type="date" data-sat="to" value="' + esc(st.to) + '"></label>' +
+        '<label>' + tt('סף שיא NDVI', 'NDVI สูงสุดขั้นต่ำ', 'حد ذروة NDVI') + '<input class="form-input" type="number" step="0.05" data-sat="peak" value="' + st.peak + '"></label>' +
+        '<label>' + tt('עלייה מעל השפל', 'เพิ่มขึ้นจากต่ำสุด', 'ارتفاع فوق الأدنى') + '<input class="form-input" type="number" step="0.05" data-sat="rise" value="' + st.rise + '"></label>' +
+        '<button class="sp-btn" id="spSatRun" data-no-sticky' + (st.busy ? ' disabled' : '') + '>' + (st.busy ? '⏳ ' + tt('בודק…', 'กำลังตรวจ…', 'جارٍ الفحص…') : '🛰️ ' + tt('בדוק', 'ตรวจ', 'افحص')) + '</button></div>';
+    if (st.res) {
+      var G = satGroups(), tA = 0, tR = 0, tN = 0;
+      var keys = Object.keys(T).filter(function (k) { return T[k].m === 'field'; });
+      h += '<div class="sp-wrap"><table class="sp-tbl" style="min-width:760px"><thead><tr><th>' + [tt('גידול באפליקציה', 'พืชในแอป', 'المحصول في التطبيق'), tt('חלקות', 'แปลง', 'قطع'), tt('דונם רשום', 'ดูนัมที่ลงทะเบียน', 'دونم مسجل'), tt('דונם פעיל (לוויין)', 'ดูนัมที่ปลูกจริง', 'دونم نشط'), tt('% פעיל (מתוך חלקות עם נתונים)', '% ปลูก', '% نشط'), tt('ירוק מ־ (חציון)', 'เขียวจาก', 'أخضر من'), tt('ירוק עד (חציון)', 'เขียวถึง', 'أخضر حتى'), tt('לשורת התוכנית', 'ไปยังแถว', 'إلى صف الخطة')].join('</th><th>') + '</th></tr></thead><tbody>';
+      G.forEach(function (o) {
+        tA += o.act; tR += o.reg; tN += o.nod;
+        var opts = '<option value="">' + tt('— לא לתוכנית —', '— ไม่ใช้ —', '— لا —') + '</option>' + keys.map(function (k) { return '<option value="' + esc(k) + '"' + (st.target[o.crop] === k ? ' selected' : '') + '>' + esc(T[k].name) + '</option>'; }).join('');
+        h += '<tr><td><button class="sp-tog" data-no-sticky data-sat-crop="' + esc(o.crop) + '">' + (st.openCrop[o.crop] ? '▾ ' : '▸ ') + esc(o.crop === '?' ? tt('לא מוגדר', 'ไม่ระบุ', 'غير محدد') : o.crop) + '</button></td><td class="n">' + o.plots.length + '</td>' +
+          '<td class="n">' + num(o.reg, 0) + (o.nod ? ' <span class="sp-muted">(' + num(o.nod, 0) + ' ' + tt('בלי נתונים', 'ไม่มีข้อมูล', 'بلا بيانات') + ')</span>' : '') + '</td>' +
+          '<td class="n"><b>' + num(o.act, 0) + '</b></td><td class="n">' + (o.reg - o.nod > 0 ? Math.round(o.act / (o.reg - o.nod) * 100) + '%' : '—') + '</td><td class="n">' + fmtDate(o.m0) + '</td><td class="n">' + fmtDate(o.m1) + '</td>' +
+          '<td><select class="form-input" data-sat-target="' + esc(o.crop) + '">' + opts + '</select></td></tr>';
+        if (st.openCrop[o.crop]) o.plots.forEach(function (r) {
+          var stt = r.state === 'active' ? '🟢 ' + tt('מעובדת', 'ปลูก', 'مزروعة') + (r.cycles > 1 ? ' ×' + r.cycles : '') : r.state === 'idle' ? '⚪ ' + tt('לא עובדה', 'ไม่ได้ปลูก', 'غير مزروعة') : '❔ ' + tt('אין נתונים', 'ไม่มีข้อมูล', 'لا بيانات');
+          h += '<tr class="sp-satsub"><td>' + esc(r.farm) + ' · ' + esc(r.name) + '</td><td>' + stt + '</td><td class="n">' + num(r.area, 1) + '</td><td class="n">' + (r.hi != null ? 'NDVI ' + r.lo.toFixed(2) + '–' + r.hi.toFixed(2) : '') + '</td><td class="n">' + (r.peakD ? fmtDate(r.peakD) : '') + '</td><td class="n">' + (r.g0 ? fmtDate(r.g0) : '') + '</td><td class="n">' + (r.g1 ? fmtDate(r.g1) : '') + '</td><td></td></tr>';
+        });
+      });
+      h += '</tbody><tfoot><tr><td>' + tt('סה״כ', 'รวม', 'المجموع') + '</td><td></td><td class="n">' + num(tR, 0) + '</td><td class="n">' + num(tA, 0) + '</td><td class="n">' + (tR - tN > 0 ? Math.round(tA / (tR - tN) * 100) + '%' : '') + '</td><td></td><td></td><td></td></tr></tfoot></table></div>' +
+        (st.prev ? satPrevHtml() : '<div class="sp-bar2"><button class="sp-btn" id="spSatReview" data-no-sticky>👁 ' + tt('הצג מה ישתנה בתוכנית', 'ดูสิ่งที่จะเปลี่ยน', 'اعرض ما سيتغير') + '</button></div>') +
+        '<p class="sp-muted">' + tt('חלקה שעובדה רק בחלקה נספרת כולה (לפי ממוצע ה-NDVI שלה). שני מחזורים בשנה מסומנים ×2 ונספרים פעם אחת. עשבייה או כיסוי ירוק עלולים להיספר כגידול — כדאי לפתוח את הרשימה ולבדוק חלקות חשודות.', 'แปลงที่ปลูกบางส่วนนับทั้งแปลง', 'القطعة المزروعة جزئياً تُحسب كاملة') + '</p>';
+    }
+    return h + '</div>';
+  }
+  // Builds the proposed changes (nothing is written until they are confirmed).
+  function satPlan() {
+    var st = ui.sat, G = satGroups(), agg = {}, T = types();
+    G.forEach(function (o) {
+      var t = st.target[o.crop]; if (!t || !o.act) return;
+      var a = agg[t] = agg[t] || { act: 0, g0: [], g1: [], crops: [] };
+      a.act += o.act; a.g0 = a.g0.concat(o.g0); a.g1 = a.g1.concat(o.g1); a.crops.push(o.crop === '?' ? tt('לא מוגדר', 'ไม่ระบุ', 'غير محدد') : o.crop);
+    });
+    // the satellite period may be an earlier season than the plan's: its dates move forward to the plan's year
+    var shift = 365 * (ui.y - Number(String(st.from).slice(0, 4)));
+    return Object.keys(agg).map(function (t) {
+      var a = agg[t]; a.g0.sort(); a.g1.sort();
+      var rows = ui.data.rows.filter(function (r) { return r.t === t; }), r = rows[0];
+      var it = { t: t, name: T[t].name, crops: a.crops.join(', '), many: rows.length > 1, exists: !!r,
+        cur: r ? Number(r.area) || 0 : null, area: Math.round(a.act), useA: true, useD: false,
+        curP: r ? r.plant : null, curH: r ? r.harv : null, plant: null, harv: null };
+      if (a.g0.length && T[t].m === 'field') {
+        it.plant = addDays(addDays(a.g0[Math.floor(a.g0.length / 2)], -21), shift);
+        it.harv = addDays(a.g1[Math.floor(a.g1.length / 2)], shift);
+      }
+      return it;
+    });
+  }
+  function satPrevHtml() {
+    var P = ui.sat.prev;
+    if (!P.length) return '<div class="sp-satprev"><p>⚠️ ' + tt('אף גידול לא משויך לשורה בתוכנית — בחרו שורה בעמודה האחרונה.', 'ไม่มีพืชที่จับคู่', 'لا محصول مرتبط') + '</p><div class="sp-bar2"><button class="sp-btn sp-ghost" id="spSatCancel" data-no-sticky>' + tt('סגור', 'ปิด', 'إغلاق') + '</button></div></div>';
+    var ar = getComputedStyle(document.body).direction === 'rtl' ? ' ← ' : ' → ';
+    var arrow = function (a, b) { return '<span class="sp-muted">' + a + '</span>' + ar + '<b>' + b + '</b>'; };
+    var h = '<div class="sp-satprev"><div class="sp-h" style="margin-top:0">' + tt('לפני שמשנים — סמנו מה לקחת', 'เลือกสิ่งที่จะใช้', 'اختر ما ستستخدمه') + '</div>' +
+      '<table class="sp-tbl"><thead><tr><th>' + [tt('שורה בתוכנית', 'แถว', 'الصف'), tt('מגיע מ־', 'จาก', 'من'), tt('שטח (דונם)', 'พื้นที่', 'المساحة'), tt('לקחת שטח', 'ใช้พื้นที่', 'خذ المساحة'), tt('שתילה', 'ปลูก', 'زراعة'), tt('קטיף', 'เก็บเกี่ยว', 'حصاد'), tt('לקחת תאריכים', 'ใช้วันที่', 'خذ التواريخ')].join('</th><th>') + '</th></tr></thead><tbody>';
+    P.forEach(function (it, i) {
+      var d = (it.area - (it.cur || 0));
+      h += '<tr><td>' + esc(it.name) + (it.exists ? '' : ' <span class="sp-muted">(' + tt('שורה חדשה', 'แถวใหม่', 'صف جديد') + ')</span>') + (it.many ? ' <span class="sp-muted">(' + tt('השורה הראשונה', 'แถวแรก', 'الصف الأول') + ')</span>' : '') + '</td>' +
+        '<td class="sp-muted">' + esc(it.crops) + '</td>' +
+        '<td class="n">' + arrow(it.exists ? num(it.cur, 0) : '—', num(it.area, 0)) + (it.exists && d ? ' <span class="' + (d > 0 ? 'sp-up' : 'sp-dn') + '">(' + (d > 0 ? '+' : '') + num(d, 0) + ')</span>' : '') + '</td>' +
+        '<td class="n"><input type="checkbox" data-sat-pa="' + i + '"' + (it.useA ? ' checked' : '') + '></td>' +
+        '<td class="n">' + (it.plant ? arrow(fmtDate(it.curP), fmtDate(it.plant)) : '—') + '</td>' +
+        '<td class="n">' + (it.harv ? arrow(fmtDate(it.curH), fmtDate(it.harv)) : '—') + '</td>' +
+        '<td class="n">' + (it.plant ? '<input type="checkbox" data-sat-pd="' + i + '"' + (it.useD ? ' checked' : '') + '>' : '') + '</td></tr>';
+    });
+    return h + '</tbody></table><p class="sp-muted">' + tt('תאריכים מוצעים: שתילה = תחילת הירוק פחות 3 שבועות, קטיף = סוף הירוק (חציון החלקות הפעילות), מוזזים לשנת התוכנית.', 'วันที่ที่เสนอ', 'التواريخ المقترحة') + '</p>' +
+      '<div class="sp-bar2"><button class="sp-btn sp-ghost" id="spSatCancel" data-no-sticky>✕ ' + tt('לא עכשיו', 'ไม่ใช่ตอนนี้', 'ليس الآن') + '</button>' +
+      '<button class="sp-btn" id="spSatApply" data-no-sticky>✓ ' + tt('אשר והחל את המסומן', 'ยืนยันและใช้', 'أكّد وطبّق') + '</button></div></div>';
+  }
+  // Writes only what was ticked in the review.
+  function satApply() {
+    var st = ui.sat, P = st.prev || [], changed = 0;
+    P.forEach(function (it) {
+      if (!it.useA && !(it.useD && it.plant)) return;
+      var r = ui.data.rows.filter(function (x) { return x.t === it.t; })[0];
+      if (!r) { r = newRow(it.t); ui.data.rows.push(r); }
+      if (it.useA) { r.area = it.area; r.on = true; }
+      if (it.useD && it.plant) { r.plant = it.plant; r.harv = it.harv; }
+      changed++;
+    });
+    st.prev = null;
+    if (!changed) { toast(tt('לא סומן דבר — התוכנית לא השתנתה', 'ไม่มีการเปลี่ยนแปลง', 'لم يتغير شيء')); paint(); return; }
+    markDirty(); paint();
+    toast('✅ ' + changed + ' ' + tt('שורות עודכנו מהלוויין', 'แถวอัปเดตจากดาวเทียม', 'صفوف حُدّثت من القمر الصناعي'));
   }
 
   function months() {
