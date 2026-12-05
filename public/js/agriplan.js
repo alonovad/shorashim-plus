@@ -4066,9 +4066,18 @@ var AgriPlan = (function () {
     var fid = fids[0], cnt = {};
     plots().forEach(function (pl) { if (Number(pl.farm_id) !== Number(fid)) return; var c = String(pl.crop_type || '').trim(); if (c) cnt[c] = (cnt[c] || 0) + (Number(pl.area) || 1); });
     var crop = Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a]; })[0] || '';
-    var vars = {};
-    plots().forEach(function (pl) { if (Number(pl.farm_id) === Number(fid) && pl.variety) vars[pl.variety] = 1; });
-    return '<div class="hd-crop"><span class="hd-ico">' + farmIco(fid) + '</span><span>' + esc(crop) + (Object.keys(vars).length ? '<small>' + esc(Object.keys(vars).slice(0, 3).join(' · ')) + '</small>' : '') + '</span></div>';
+    // Branch and crop only ("מטעים - תמר"). The varieties used to follow
+    // ("מג'הול · זכר"), which read as if the treatment were for those
+    // varieties alone - e.g. for male palms only.
+    var br = '';
+    if (window.PlotBranch && PlotBranch.forPlot && PlotBranch.def) {
+      var one = null;
+      plots().forEach(function (pl) { if (!one && Number(pl.farm_id) === Number(fid) && String(pl.crop_type || '').trim() === crop) one = pl; });
+      if (one) br = PlotBranch.def(PlotBranch.forPlot(one)).label || '';
+    }
+    var txt = [br, crop].filter(Boolean).join(' - ');
+    if (!txt) return '';
+    return '<div class="hd-crop"><span class="hd-ico">' + farmIco(fid) + '</span><span>' + esc(txt) + '</span></div>';
   }
   function pageHtml(p, rowsIn, th, o) {
     var t = totals({ rows: rowsIn });
