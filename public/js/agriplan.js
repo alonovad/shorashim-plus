@@ -462,7 +462,13 @@ var AgriPlan = (function () {
   function normAlts(a) {
     var out = {};
     if (a && typeof a === 'object') Object.keys(a).forEach(function (k) {
-      var v = a[k] || {}, alt = String(v.alt || '').split('/').map(function (x) { return x.trim(); }).filter(Boolean).join(' / ');
+      // The material's own name typed into its equivalents list printed
+      // "פאסטר / פאסטר / ברנר" - drop it, and any repeat, here so old plans
+      // print right too.
+      var seen = {}, own = String(k || '').trim();
+      var alt = String((a[k] || {}).alt || '').split('/').map(function (x) { return x.trim(); })
+        .filter(function (x) { if (!x || x === own || seen[x]) return false; seen[x] = 1; return true; }).join(' / ');
+      var v = a[k] || {};
       if (k && (alt || v.eq)) out[k] = { alt: alt, eq: !!v.eq };
     });
     return out;
@@ -479,7 +485,9 @@ var AgriPlan = (function () {
   function matLabel(nm, pl) {
     var a = matAlt(nm, pl);
     if (!a) return nm;
-    return nm + (a.alt ? ' / ' + a.alt : '') + (a.eq ? ' ' + tt('או חומר מקביל', 'หรือสารเทียบเท่า', 'أو مادة مكافئة') : '');
+    var alt = String(a.alt || '').split('/').map(function (x) { return x.trim(); })
+      .filter(function (x, i, arr) { return x && x !== nm && arr.indexOf(x) === i; }).join(' / ');
+    return nm + (alt ? ' / ' + alt : '') + (a.eq ? ' ' + tt('או חומר מקביל', 'หรือสารเทียบเท่า', 'أو مادة مكافئة') : '');
   }
 
   // ── Approval (per farm) ──
@@ -2445,6 +2453,7 @@ var AgriPlan = (function () {
     var host = document.getElementById('apPicker');
     if (!host) return;
     _be = beGroups(p);
+    _be.forEach(function (gr) { var a = (p.alts || {})[gr.name] || {}; gr.alt = a.alt || ''; gr.eq = !!a.eq; });
     if (!_be.length) { toast('⚠️ ' + tt('אין עדיין חומרים בתוכנית', 'ยังไม่มีสาร', 'لا مواد بعد')); return; }
     var mats = knownMaterials().map(function (m) { return '<option value="' + esc(m) + '">'; }).join('');
     host.innerHTML = '<div class="ap-card" style="border:1.5px solid var(--primary,#2d6a4f);">' +
@@ -2453,7 +2462,7 @@ var AgriPlan = (function () {
       '<datalist id="apBeMats">' + mats + '</datalist>' +
       '<div style="overflow-x:auto;"><table class="ap-be" style="width:100%;border-collapse:collapse;font-size:.82rem;"><thead><tr>' +
         '<th>' + tt('חומר', 'สาร', 'مادة') + '</th><th>' + tt('פעולה', 'การดำเนินการ', 'العملية') + '</th><th>' + tt('מינון / ריכוז', 'อัตรา', 'الجرعة') + '</th><th>' + tt('יחידה', 'หน่วย', 'الوحدة') + '</th>' +
-        '<th>' + tt('מחיר', 'ราคา', 'السعر') + '</th><th>' + tt('הסר', 'ลบ', 'إزالة') + '</th></tr></thead><tbody>' +
+        '<th>' + tt('מחיר', 'ราคา', 'السعر') + '</th><th>≈ ' + tt('חומרים מקבילים', 'สารเทียบเท่า', 'مواد مكافئة') + '</th><th>' + tt('הסר', 'ลบ', 'إزالة') + '</th></tr></thead><tbody>' +
       _be.map(function (gr, i) {
         var same = gr.vals.length === 1, nf = Object.keys(gr.farms).length;
         var lo = Math.min.apply(null, gr.vals), hi = Math.max.apply(null, gr.vals);
@@ -2463,6 +2472,8 @@ var AgriPlan = (function () {
             (same ? '' : '<small style="display:block;color:#b26a00;">' + tt('שונה בין מטעים', 'ต่างกันตามสวน', 'يختلف بين البساتين') + '</small>') + '</td>' +
           '<td><select class="ap-in" id="apBeM' + i + '">' + beModeOpts(gr, p) + '</select></td>' +
           '<td><input class="ap-in" id="apBeP' + i + '" type="number" step="any" min="0" value="' + (gr.prices.length === 1 && gr.prices[0] ? gr.prices[0] : '') + '" placeholder="₪" style="width:80px;"></td>' +
+          '<td><input class="ap-in" id="apBeA' + i + '" value="' + esc(gr.alt) + '" placeholder="' + esc(tt('ברנר / בסטון', 'ชื่ออื่น', 'أسماء أخرى')) + '" style="min-width:140px;">' +
+            '<label style="display:flex;gap:4px;align-items:center;font-size:.74rem;white-space:nowrap;"><input type="checkbox" id="apBeE' + i + '"' + (gr.eq ? ' checked' : '') + '> ' + tt('או חומר מקביל', 'หรือเทียบเท่า', 'أو مكافئ') + '</label></td>' +
           '<td style="text-align:center;"><input type="checkbox" id="apBeX' + i + '"></td></tr>';
       }).join('') + '</tbody></table></div>' +
       '<div style="display:flex;gap:6px;margin-top:8px;"><button class="ap-btn" data-no-back onclick="AgriPlan._beApply(' + pid + ')">✓ ' + tt('עדכן בכל התוכנית', 'อัปเดตทั้งแผน', 'تحديث في كل الخطة') + '</button>' +
@@ -2473,12 +2484,25 @@ var AgriPlan = (function () {
     var p = editable(pid);
     if (!p || !_be.length) return;
     var g = function (id) { return document.getElementById(id); };
-    var changes = 0, removed = 0, rowsTouched = {};
+    var changes = 0, removed = 0, rowsTouched = {}, altsDone = 0, altSet = {};
     _be.forEach(function (gr, i) {
-      var nm = String((g('apBeN' + i) || {}).value || '').trim(), vRaw = String((g('apBeV' + i) || {}).value || '').trim();
+      var nsp = splitName((g('apBeN' + i) || {}).value || '');
+      var nm = nsp.name, vRaw = String((g('apBeV' + i) || {}).value || '').trim();
       var md = (g('apBeM' + i) || {}).value || gr.mode, pRaw = String((g('apBeP' + i) || {}).value || '').trim(), del = !!(g('apBeX' + i) || {}).checked;
       var v = vRaw === '' ? null : Number(vRaw), pr = pRaw === '' ? null : Number(pRaw);
       var priceSame = gr.prices.length === 1 ? (gr.prices[0] || 0) : null;
+      // Equivalents live on the plan, keyed by name: one edit updates the
+      // material's name everywhere it prints. A group left as it was never
+      // overwrites a sibling group (same material, another operation)
+      // that the user did change.
+      var aRaw = [nsp.alt, String((g('apBeA' + i) || {}).value || '').trim()].filter(Boolean).join(' / ');
+      var eRaw = !!(g('apBeE' + i) || {}).checked, tgt = nm || gr.name;
+      if (!del && (aRaw !== gr.alt || eRaw !== gr.eq || tgt !== gr.name) && !altSet[tgt]) {
+        var before = JSON.stringify((p.alts || {})[tgt] || null);
+        setAlt(p, tgt, aRaw, eRaw);
+        altSet[tgt] = 1;
+        if (JSON.stringify((p.alts || {})[tgt] || null) !== before) altsDone++;
+      }
       var touched = del || (nm && nm !== gr.name) || md !== gr.mode || (v != null && !(gr.vals.length === 1 && v === gr.vals[0])) || (pr != null && pr !== priceSame);
       if (!touched) return;
       p.rows.forEach(function (r) {
@@ -2498,11 +2522,13 @@ var AgriPlan = (function () {
       });
     });
     var n = Object.keys(rowsTouched).length;
-    if (!n) { toast(tt('לא שונה דבר', 'ไม่มีการเปลี่ยนแปลง', 'لا تغيير')); return; }
+    if (!n && !altsDone) { toast(tt('לא שונה דבר', 'ไม่มีการเปลี่ยนแปลง', 'لا تغيير')); return; }
     _be = [];
     save();
     showPlan(pid);
-    toast('✅ ' + tt('עודכן ב־', 'อัปเดตใน ', 'تم التحديث في ') + n + ' ' + tt('שורות', 'แถว', 'صفوف') + (removed ? ' · ' + removed + ' ' + tt('הוסרו', 'ลบแล้ว', 'أُزيلت') : ''));
+    toast('✅ ' + (n ? tt('עודכן ב־', 'อัปเดตใน ', 'تم التحديث في ') + n + ' ' + tt('שורות', 'แถว', 'صفوف') : '') +
+      (removed ? ' · ' + removed + ' ' + tt('הוסרו', 'ลบแล้ว', 'أُزيلت') : '') +
+      (altsDone ? (n ? ' · ' : '') + '≈ ' + altsDone + ' ' + tt('חומרים', 'สาร', 'مواد') : ''));
   }
   function bulkStart(pid) {
     var p = editable(pid);
@@ -3550,10 +3576,18 @@ var AgriPlan = (function () {
   // OPERATION across the farms you tick. It used to go onto every row of
   // the farm, so a drench material landed inside the spray rows. Now it
   // targets one existing operation, or opens a separate new one.
+  // "פאסטר / ברנר / בסטון" typed into a NAME field: the first is the
+  // material (quantities and orders key on it), the rest are equivalents.
+  // Without this the whole string became a second, different material.
+  function splitName(raw) {
+    var parts = String(raw || '').split('/').map(function (x) { return x.trim(); }).filter(Boolean);
+    return { name: parts[0] || '', alt: parts.slice(1).join(' / ') };
+  }
   function setAlt(p, name, alt, eq) {
     name = String(name || '').trim(); if (!name) return;
     if (!p.alts) p.alts = {};
-    var a = normAlts({ x: { alt: alt, eq: eq } }).x;
+    var o = {}; o[name] = { alt: alt, eq: eq };
+    var a = normAlts(o)[name];
     if (a) p.alts[name] = a; else delete p.alts[name];
   }
   // ≈ next to a material: its equivalents for this plan, typed once and
@@ -3721,7 +3755,8 @@ var AgriPlan = (function () {
     if (!p) return;
     var tg = bulkTarget(p);
     if (!tg) return;
-    var name = (document.getElementById('apBulkName') || {}).value || '';
+    var nameSp = splitName((document.getElementById('apBulkName') || {}).value || '');
+    var name = nameSp.name;
     var mode = (document.getElementById('apBulkMode') || {}).value || 'pct';
     var val = Number((document.getElementById('apBulkVal') || {}).value) || 0;
     var price = Number((document.getElementById('apBulkPrice') || {}).value) || 0;
@@ -3729,7 +3764,7 @@ var AgriPlan = (function () {
       toast('⚠️ ' + tt('חסר שם חומר או ערך', 'ขาดชื่อหรือค่า', 'الاسم أو القيمة ناقص'));
       return;
     }
-    var altIn = String((document.getElementById('apBulkAlt') || {}).value || '').trim();
+    var altIn = [nameSp.alt, String((document.getElementById('apBulkAlt') || {}).value || '').trim()].filter(Boolean).join(' / ');
     var eqIn = !!(document.getElementById('apBulkEq') || {}).checked;
     if (altIn || eqIn) setAlt(p, name, altIn, eqIn);
     var want = {};
@@ -3745,7 +3780,7 @@ var AgriPlan = (function () {
     // entry tool, and a doubled row would silently double the order.
     var put = function (r) {
       var hit = null;
-      (r.materials || []).forEach(function (m) { if (m.name === name) hit = m; });
+      (r.materials || []).forEach(function (m) { if (String(m.name || '').trim() === name) hit = m; });
       if (hit) { hit.mode = mode; hit.value = val; hit.price = price; }
       else r.materials.push(normMaterial({ name: name, mode: mode, value: val, price: price }));
     };
