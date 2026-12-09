@@ -1,12 +1,11 @@
 /* scoutplan.js — pest-scouting season planner and per-dunam pricing (Dec 2026)
  *
  * Plans a pest scout's season across crops and prices it as a closed price:
- *   sampling key      = per crop: dunams one sample point stands for (two trees
- *                       checked speak for the block around them), minutes per
- *                       point (check + walk to the next), targeted points per
- *                       visit at known hot spots, plants checked per point
- *   points per visit  = ⌈area ÷ dunams per point⌉ (random) + targeted points
- *   hours per visit   = fixed hours (travel, report) + points × minutes ÷ 60
+ *   pace              = per crop: dunams an experienced scout covers in an
+ *                       hour of scouting (row.dph). Replaced the old sampling
+ *                       key (dunams per point, minutes, targeted points,
+ *                       plants) in Dec 2026; old rows are converted on load.
+ *   hours per visit   = fixed hours (travel, report) + area ÷ dunams per hour
  *   ₪ per dunam/visit = hours per visit × hourly cost × (1 + margin) ÷ area
  *   closed price      = season hours × hourly cost × (1 + margin)
  *
@@ -56,8 +55,8 @@
  * DATA  appData/shorashim-scout-plan-YYYY (operator+ reads and writes;
  *       YYYY = the season's start year, season = 1 Sep YYYY – 31 Aug YYYY+1)
  *   { params: {mode, per, rate, fix, mg, veh, cars, hpd, pre, post, ovl, dps},
- *     custom: [{ k, name, m, dpp, min, hot, plants, cyc, pests }],
- *     rows: [{ id, t, label, on, area, rate, bill, dpp, min, hot, plants, vpw, plant, harv, start, end, cs, ce,
+ *     custom: [{ k, name, m, dph, cyc, pests }],
+ *     rows: [{ id, t, label, on, area, rate, bill, dph, vpw, plant, harv, start, end, cs, ce,
  *              subs: [{ id, name, auto, pr, s, e }] }] }
  *   crop period keys per model: field plant→harv, vine start→harv, win start→end, dates cs→ce
  */
@@ -103,19 +102,19 @@ var ScoutPlan = (function () {
   function addDays(s, n) { var t = Date.parse(s); return isNaN(t) ? s : new Date(t + (Number(n) || 0) * DAY).toISOString().slice(0, 10); }
   function uid() { return Date.now() + Math.floor(Math.random() * 100000); }
 
-  // Crop types. `m` is the window model; dpp/min/hot/plants are the default sampling key.
+  // Crop types. `m` is the window model; dph is the default dunams an experienced scout covers per hour.
   function types() {
     var T = {
-      date:    { m: 'dates', dpp: 10, min: 13, hot: 2, plants: 2, name: tt('תמר מג׳הול', 'อินทผลัม เมดจูล', 'تمر مجهول'), pests: tt('עש התמר הקטן, אקרית קורים', 'มอดอินทผลัมเล็ก, ไรแมงมุม', 'عثة التمر الصغرى، العنكبوت الأحمر') },
-      vine:    { m: 'vine',  dpp: 4, min: 15, hot: 2, plants: 5, cyc: 76, name: tt('ענבים', 'องุ่น', 'عنب'), pests: tt('עש האשכולות, אקריות, תריפסים, כנימות קמחיות', 'หนอนพวงองุ่น, ไร, เพลี้ยไฟ, เพลี้ยแป้ง', 'عثة العنقود، أكاروسات، تريبس، بق دقيقي') },
-      mango:   { m: 'win',   dpp: 5, min: 16, hot: 2, plants: 2, cyc: 180, name: tt('מנגו', 'มะม่วง', 'مانجو'), pests: tt('תריפסים, כנימות, זבוב הפירות', 'เพลี้ยไฟ, เพลี้ย, แมลงวันผลไม้', 'تريبس، حشرات قشرية، ذبابة الفاكهة') },
-      pumpkin: { m: 'field', dpp: 5, min: 12, hot: 2, plants: 10, cyc: 100, name: tt('דלעת', 'ฟักทอง', 'قرع'), pests: tt('כנימת עש הטבק, כנימות עלה, אקריות, זחלים', 'แมลงหวี่ขาว, เพลี้ยอ่อน, ไร, หนอน', 'ذبابة بيضاء، من، أكاروسات، يرقات') },
-      onion:   { m: 'field', dpp: 5, min: 10, hot: 2, plants: 20, cyc: 170, name: tt('בצל', 'หอมหัวใหญ่', 'بصل'), pests: tt('תריפסים, זבוב הבצל', 'เพลี้ยไฟ, แมลงวันหอม', 'تريبس، ذبابة البصل') },
-      corn:    { m: 'field', dpp: 5, min: 13, hot: 2, plants: 10, cyc: 95, name: tt('תירס', 'ข้าวโพด', 'ذرة'), pests: tt('ספודופטרה, נובר התירס, כנימות', 'หนอนกระทู้, หนอนเจาะลำต้น, เพลี้ย', 'دودة الحشد، حفار الذرة، من') },
-      potato:  { m: 'field', dpp: 5, min: 11, hot: 2, plants: 10, cyc: 110, name: tt('תפוח אדמה', 'มันฝรั่ง', 'بطاطا'), pests: tt('עש תפוח האדמה, כנימות, מנהרנים', 'มอดมันฝรั่ง, เพลี้ย, หนอนชอนใบ', 'عثة البطاطا، من، صانعات الأنفاق') },
-      garlic:  { m: 'field', dpp: 5, min: 10, hot: 2, plants: 20, cyc: 200, name: tt('שום', 'กระเทียม', 'ثوم'), pests: tt('תריפסים, אקריות', 'เพลี้ยไฟ, ไร', 'تريبس، أكاروسات') }
+      date:    { m: 'dates', dph: 45, name: tt('תמר מג׳הול', 'อินทผลัม เมดจูล', 'تمر مجهول'), pests: tt('עש התמר הקטן, אקרית קורים', 'มอดอินทผลัมเล็ก, ไรแมงมุม', 'عثة التمر الصغرى، العنكبوت الأحمر') },
+      vine:    { m: 'vine',  dph: 15, cyc: 76, name: tt('ענבים', 'องุ่น', 'عنب'), pests: tt('עש האשכולות, אקריות, תריפסים, כנימות קמחיות', 'หนอนพวงองุ่น, ไร, เพลี้ยไฟ, เพลี้ยแป้ง', 'عثة العنقود، أكاروسات، تريبس، بق دقيقي') },
+      mango:   { m: 'win',   dph: 20, cyc: 180, name: tt('מנגו', 'มะม่วง', 'مانجو'), pests: tt('תריפסים, כנימות, זבוב הפירות', 'เพลี้ยไฟ, เพลี้ย, แมลงวันผลไม้', 'تريبس، حشرات قشرية، ذبابة الفاكهة') },
+      pumpkin: { m: 'field', dph: 25, cyc: 100, name: tt('דלעת', 'ฟักทอง', 'قرع'), pests: tt('כנימת עש הטבק, כנימות עלה, אקריות, זחלים', 'แมลงหวี่ขาว, เพลี้ยอ่อน, ไร, หนอน', 'ذبابة بيضاء، من، أكاروسات، يرقات') },
+      onion:   { m: 'field', dph: 30, cyc: 170, name: tt('בצל', 'หอมหัวใหญ่', 'بصل'), pests: tt('תריפסים, זבוב הבצל', 'เพลี้ยไฟ, แมลงวันหอม', 'تريبس، ذبابة البصل') },
+      corn:    { m: 'field', dph: 25, cyc: 95, name: tt('תירס', 'ข้าวโพด', 'ذرة'), pests: tt('ספודופטרה, נובר התירס, כנימות', 'หนอนกระทู้, หนอนเจาะลำต้น, เพลี้ย', 'دودة الحشد، حفار الذرة، من') },
+      potato:  { m: 'field', dph: 25, cyc: 110, name: tt('תפוח אדמה', 'มันฝรั่ง', 'بطاطا'), pests: tt('עש תפוח האדמה, כנימות, מנהרנים', 'มอดมันฝรั่ง, เพลี้ย, หนอนชอนใบ', 'عثة البطاطا، من، صانعات الأنفاق') },
+      garlic:  { m: 'field', dph: 30, cyc: 200, name: tt('שום', 'กระเทียม', 'ثوم'), pests: tt('תריפסים, אקריות', 'เพลี้ยไฟ, ไร', 'تريبس، أكاروسات') }
     };
-    CUSTOM.forEach(function (c) { if (SPANK[c.m]) T[c.k] = { m: c.m, dpp: Number(c.dpp) || 5, min: Number(c.min) || 12, hot: Number(c.hot) || 0, plants: Number(c.plants) || 2, cyc: Number(c.cyc) || 100, name: c.name, pests: c.pests || '', custom: true }; });
+    CUSTOM.forEach(function (c) { if (SPANK[c.m]) T[c.k] = { m: c.m, dph: Number(c.dph) || (Number(c.min) ? Math.round(60 * (Number(c.dpp) || 5) / Number(c.min)) : 25), cyc: Number(c.cyc) || 100, name: c.name, pests: c.pests || '', custom: true }; });
     Object.keys(T).forEach(function (k) { T[k].g = MODEL_G[T[k].m]; });
     return T;
   }
@@ -135,7 +134,7 @@ var ScoutPlan = (function () {
 
   function autoSub() { return { id: uid(), name: tt('ניטור שבועי', 'ติดตามรายสัปดาห์', 'رصد أسبوعي'), auto: true, pr: true }; }
   function newRow(t) {
-    var y = ui.y, T = types()[t] || types().potato, r = { id: uid(), t: t, label: '', on: true, area: 100, dpp: T.dpp, min: T.min, hot: T.hot, plants: T.plants, vpw: 1 };
+    var y = ui.y, T = types()[t] || types().potato, r = { id: uid(), t: t, label: '', on: true, area: 100, dph: T.dph, vpw: 1 };
     var bd = BR_DEF[MODEL_G[T.m]];
     // a new row joins its branch: same rate, basis and visits as the rows already there, else the agreed default
     var sib = ui.data && ui.data.rows.filter(function (x) { return types()[x.t] && types()[x.t].g === MODEL_G[T.m]; })[0];
@@ -191,10 +190,13 @@ var ScoutPlan = (function () {
     rows.forEach(function (r) {
       var m = T[r.t].m;
       // Plans saved before the sampling key held one dunams-per-hour figure.
-      if (r.dpp == null) {
-        var TT = T[r.t]; r.dpp = TT.dpp; r.plants = TT.plants; r.hot = TT.hot;
-        r.min = Number(r.prod) ? Math.round(60 * r.dpp / Number(r.prod) * 10) / 10 : TT.min;
+      // Older plans: a dunams-per-hour figure (prod), or the sampling key (dunams per point + minutes per point).
+      if (!(Number(r.dph) > 0)) {
+        // keep the pace the old key showed for this row (its targeted points included)
+        var oa = Number(r.area) || 0, opts = oa > 0 && Number(r.dpp) > 0 ? Math.ceil(oa / Number(r.dpp)) + (Number(r.hot) || 0) : 0, ofh = opts * (Number(r.min) || 0) / 60;
+        r.dph = Number(r.prod) > 0 ? Number(r.prod) : (ofh > 0 ? Math.round(oa / ofh) : (Number(r.dpp) > 0 && Number(r.min) > 0 ? Math.round(60 * Number(r.dpp) / Number(r.min)) : T[r.t].dph));
       }
+      delete r.dpp; delete r.min; delete r.hot; delete r.plants; delete r.prod;
       if (BILLS.indexOf(r.bill) < 0) {
         var bd = BR_DEF[MODEL_G[m]];
         if (bd) { r.rate = bd.rate; r.bill = bd.bill; r.vpw = bd.vpw; }
@@ -240,8 +242,7 @@ var ScoutPlan = (function () {
   function ivs(r) { return (r.subs || []).filter(function (sb) { return sb.pr; }).map(function (sb) { var x = subSpan(r, sb); return [x[0], x[1], sb.name || '']; }); }
   function calc(r) {
     var P = ui.data.params, iv = ivs(r), wk = [], weeks = 0, visits = 0, area = Number(r.area) || 0;
-    var pts = (area > 0 ? Math.ceil(area / Math.max(0.1, Number(r.dpp) || 0)) : 0) + (Number(r.hot) || 0);
-    var field = pts * (Number(r.min) || 0) / 60, hv = P.fix + field, vpw = Number(r.vpw) || 0;
+    var dph = Math.max(0.1, Number(r.dph) || 0), field = area > 0 ? area / dph : 0, hv = P.fix + field, vpw = Number(r.vpw) || 0;
     for (var w = 0; w < NW; w++) {
       var a = w * 7, b = a + 6, n = iv.filter(function (x) { return x[0] <= b && x[1] >= a; }).length;
       wk.push(n ? (P.fix + field * (1 + (n - 1) * (P.ovl - 1))) * vpw : 0);
@@ -258,7 +259,7 @@ var ScoutPlan = (function () {
       pdv = visits && area ? price / visits / area : 0;
     } else { price = hrs * k; pdv = area ? hv * k / area : 0; }
     var pd = area ? price / area : 0;
-    return { pts: pts, dph: field ? area / field : 0, iv: iv, wk: wk, weeks: weeks, visits: visits, hv: hv, hrs: hrs, price: price, pdv: pdv, pd: pd,
+    return { dph: dph, field: field, iv: iv, wk: wk, weeks: weeks, visits: visits, hv: hv, hrs: hrs, price: price, pdv: pdv, pd: pd,
       months: months, bill: bill, bm: bm, hourly: hrs ? price / hrs : 0, rateEff: bill === 'season' ? pd : (bm ? pd / bm : 0) };
   }
   function rowName(r) { var n = types()[r.t].name; return r.label ? n + ' — ' + r.label : n; }
@@ -355,12 +356,9 @@ var ScoutPlan = (function () {
       '<span class="cw" id="spW' + i + '"></span>' +
       '<button class="sp-tog" data-sp-tog="' + i + '">' + (open ? '▾ ' : '▸ ') + tt('פסים', 'แถบ', 'أشرطة') + ' (' + (r.subs || []).length + ')</button></div>';
   }
-  // Sampling key: how much ground one sample point speaks for, and its cost in time.
+  // Pace: dunams an experienced scout covers in an hour of scouting.
   function keyCell(r, i) {
-    function f(k, lbl, step) { return '<label>' + lbl + '<input class="form-input" type="number" step="' + step + '" ' + rk(i, k) + ' value="' + (Number(r[k]) || 0) + '"></label>'; }
-    return '<div class="sp-key">' + f('dpp', tt('ד׳ לנקודה', 'ดูนัม/จุด', 'دونم/نقطة'), 0.5) + f('min', tt('דק׳ לנקודה', 'นาที/จุด', 'دقائق/نقطة'), 1) +
-      f('hot', tt('נק׳ מכוונות', 'จุดเฉพาะ', 'نقاط موجهة'), 1) + f('plants', tt('עצים/צמחים בנקודה', 'ต้น/จุด', 'أشجار/نقطة'), 1) +
-      '<span class="kd" id="spK' + i + '"></span></div>';
+    return numIn(i, 'dph', Number(r.dph) || 0, 1) + '<div class="sp-muted" id="spK' + i + '"></div>';
   }
   function numIn(i, k, v, step) { return '<input class="form-input sp-sm" type="number" step="' + step + '" ' + rk(i, k) + ' value="' + v + '">'; }
 
@@ -402,10 +400,7 @@ var ScoutPlan = (function () {
       '<label>' + tt('שם הגידול', 'ชื่อพืช', 'اسم المحصول') + '<input class="form-input" data-sp-c="name" value="' + esc(c.name) + '"></label>' +
       '<label>' + tt('סוג עונה', 'แบบฤดู', 'نوع الموسم') + '<select class="form-input" data-sp-c="m">' + models + '</select></label>' +
       '<label>' + tt('אורך גידול (ימים)', 'ระยะปลูก (วัน)', 'مدة المحصول (أيام)') + '<input class="form-input" type="number" data-sp-c="cyc" value="' + c.cyc + '"></label>' +
-      '<label>' + tt('דונם לנקודת דגימה', 'ดูนัม/จุด', 'دونم/نقطة') + '<input class="form-input" type="number" step="0.5" data-sp-c="dpp" value="' + c.dpp + '"></label>' +
-      '<label>' + tt('דקות לנקודה', 'นาที/จุด', 'دقائق/نقطة') + '<input class="form-input" type="number" data-sp-c="min" value="' + c.min + '"></label>' +
-      '<label>' + tt('נקודות מכוונות לביקור', 'จุดเฉพาะ/ครั้ง', 'نقاط موجهة/زيارة') + '<input class="form-input" type="number" data-sp-c="hot" value="' + c.hot + '"></label>' +
-      '<label>' + tt('עצים/צמחים בנקודה', 'ต้น/จุด', 'أشجار/نقطة') + '<input class="form-input" type="number" data-sp-c="plants" value="' + c.plants + '"></label>' +
+      '<label>' + tt('דונם לשעה (פקח מנוסה)', 'ดูนัม/ชม.', 'دونم/ساعة') + '<input class="form-input" type="number" step="1" data-sp-c="dph" value="' + c.dph + '"></label>' +
       '<label style="grid-column:span 2;">' + tt('מזיקי מטרה', 'ศัตรูพืชเป้าหมาย', 'الآفات المستهدفة') + '<input class="form-input" data-sp-c="pests" value="' + esc(c.pests) + '"></label>' +
       '<div class="sp-bar2" style="grid-column:1/-1;margin:0;"><button class="sp-btn" id="spCfOk">✓ ' + tt('צור והוסף לתוכנית', 'สร้างและเพิ่ม', 'إنشاء وإضافة') + '</button>' +
         '<button class="sp-btn ghost" id="spCfNo">' + tt('ביטול', 'ยกเลิก', 'إلغاء') + '</button>' + (list ? '<span class="sp-muted">' + tt('גידולים שהוספתם:', 'พืชที่เพิ่ม:', 'محاصيل مضافة:') + '</span> ' + list : '') + '</div></div>';
@@ -450,7 +445,7 @@ var ScoutPlan = (function () {
     var opts = Object.keys(T).map(function (k) { return '<option value="' + esc(k) + '"' + (ui.addT === k ? ' selected' : '') + '>' + esc(T[k].name) + '</option>'; }).join('') +
       '<option value="__new"' + (ui.addT === '__new' ? ' selected' : '') + '>✚ ' + tt('גידול חדש…', 'พืชใหม่…', 'محصول جديد…') + '</option>';
     var head = [tt('כלול', 'รวม', 'تضمين'), tt('גידול ומזיקי מטרה', 'พืชและศัตรูพืช', 'المحصول والآفات'), tt('שטח (ד׳)', 'พื้นที่ (ดูนัม)', 'المساحة (دونم)'), tt('תקופת גידול ופסי ניטור', 'ช่วงปลูกและแถบติดตาม', 'فترة المحصول وأشرطة الرصد'),
-      tt('ביקורים בשבוע', 'ครั้ง/สัปดาห์', 'زيارات أسبوعياً'), tt('מפתח דגימה', 'แผนสุ่มตัวอย่าง', 'مفتاح أخذ العينات'), tt('שעות לביקור', 'ชม./ครั้ง', 'ساعات/زيارة'), tt('שבועות', 'สัปดาห์', 'أسابيع'),
+      tt('ביקורים בשבוע', 'ครั้ง/สัปดาห์', 'زيارات أسبوعياً'), tt('ד׳ לשעה (פקח מנוסה)', 'ดูนัม/ชม.', 'دونم/ساعة'), tt('שעות לביקור', 'ชม./ครั้ง', 'ساعات/زيارة'), tt('שבועות', 'สัปดาห์', 'أسابيع'),
       tt('שעות בעונה', 'ชม.ทั้งฤดู', 'ساعات الموسم'),
       (dun ? tt('₪ לדונם ✎ וחיוב לפי', '₪/ดูนัม ✎ คิดตาม', '₪/دونم ✎ والفوترة') : tt('₪ לדונם לחודש', '₪/ดูนัม/เดือน', '₪/دونم/شهر')),
       tt('₪ לשעה', '₪/ชม.', '₪/ساعة') + (dun ? ' (' + tt('נגזר', 'คำนวณ', 'مشتق') + ')' : ''),
@@ -475,7 +470,7 @@ var ScoutPlan = (function () {
       '<div class="sp-wrap"><table class="sp-tbl"><thead><tr>' + head.map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr></thead><tbody>' + rows + '</tbody>' +
         '<tfoot><tr><td></td><td>' + tt('סה״כ', 'รวม', 'المجموع') + '</td><td class="n" id="spFa"></td><td></td><td></td><td></td><td></td><td></td><td class="n" id="spFh"></td><td></td><td class="n" id="spFq"></td><td></td><td class="n" id="spFd"></td><td class="n" id="spFp"></td><td></td></tr></tfoot></table></div>' +
       '<div class="sp-bar2"><select class="form-input" id="spAddT">' + opts + '</select><button class="sp-btn ghost" id="spAdd">➕ ' + tt('הוסף גידול', 'เพิ่มพืช', 'إضافة محصول') + '</button></div>' + customForm() +
-      '<p class="sp-muted">' + tt('מפתח דגימה: נקודה אחת (למשל 2 עצים) מייצגת את הדונמים סביבה. נקודות לביקור = שטח ÷ דונם לנקודה (מעוגל למעלה) + נקודות מכוונות באזורים מועדים. שעות לביקור = שעות קבועות + נקודות × דקות לנקודה ÷ 60. ₪ לדונם לביקור = שעות לביקור × עלות שעה × (1 + רווח) ÷ שטח. מחיר סגור = שעות בעונה × עלות שעה × (1 + רווח). אורך הגידול נקבע בתאריכים או במספר ימים; שינוי תאריך ההתחלה מזיז את כל הגידול. פס "צמוד לגידול": גד״ש מ־14 יום אחרי שתילה עד שבוע אחרי תחילת קטיף, כרם עד שבוע אחרי תחילת בציר, מטע לכל תקופת הגידול. כשכמה פסים בתמחור פעילים באותו שבוע הביקור משותף וארוך יותר לפי המקדם.', 'ชม./ครั้ง = ชม.คงที่ + พื้นที่ ÷ ดูนัม/ชม. ราคาเหมา = ชม.ทั้งฤดู × ค่าแรง × (1 + กำไร)', 'ساعات الزيارة = ساعات ثابتة + المساحة ÷ دونم/ساعة. السعر المغلق = ساعات الموسم × تكلفة الساعة × (1 + الربح)') + '</p>' +
+      '<p class="sp-muted">' + tt('קצב: כמה דונם פקח מנוסה מספיק בשעת פיקוח בגידול הזה. שעות לביקור = שעות קבועות + שטח ÷ דונם לשעה. ₪ לדונם לביקור = שעות לביקור × עלות שעה × (1 + רווח) ÷ שטח. מחיר סגור = שעות בעונה × עלות שעה × (1 + רווח). אורך הגידול נקבע בתאריכים או במספר ימים; שינוי תאריך ההתחלה מזיז את כל הגידול. פס "צמוד לגידול": גד״ש מ־14 יום אחרי שתילה עד שבוע אחרי תחילת קטיף, כרם עד שבוע אחרי תחילת בציר, מטע לכל תקופת הגידול. כשכמה פסים בתמחור פעילים באותו שבוע הביקור משותף וארוך יותר לפי המקדם.', 'ชม./ครั้ง = ชม.คงที่ + พื้นที่ ÷ ดูนัม/ชม. ราคาเหมา = ชม.ทั้งฤดู × ค่าแรง × (1 + กำไร)', 'ساعات الزيارة = ساعات ثابتة + المساحة ÷ دونم/ساعة. السعر المغلق = ساعات الموسم × تكلفة الساعة × (1 + الربح)') + '</p>' +
       '<div class="modal-buttons">' +
         '<button class="btn btn-primary sp-btn' + (ui.dirty ? ' hot' : '') + '" id="spSave">💾 ' + tt('שמור', 'บันทึก', 'حفظ') + '</button>' +
         '<button class="btn btn-secondary" id="spPrint">🖨️ ' + tt('הדפס / PDF', 'พิมพ์', 'طباعة') + '</button>' +
@@ -603,10 +598,10 @@ var ScoutPlan = (function () {
     document.getElementById('spNext').addEventListener('click', function () { season(1); });
     document.getElementById('spAddT').addEventListener('change', function () {
       ui.addT = this.value;
-      if (ui.addT === '__new' && !ui.cf) { ui.cf = { name: '', m: 'field', cyc: 120, dpp: 5, min: 12, hot: 2, plants: 2, pests: '' }; paint(); }
+      if (ui.addT === '__new' && !ui.cf) { ui.cf = { name: '', m: 'field', cyc: 120, dph: 25, pests: '' }; paint(); }
     });
     document.getElementById('spAdd').addEventListener('click', function () {
-      if (ui.addT === '__new') { if (!ui.cf) { ui.cf = { name: '', m: 'field', cyc: 120, dpp: 5, min: 12, hot: 2, plants: 2, pests: '' }; paint(); } return; }
+      if (ui.addT === '__new') { if (!ui.cf) { ui.cf = { name: '', m: 'field', cyc: 120, dph: 25, pests: '' }; paint(); } return; }
       var r = newRow(ui.addT); ui.data.rows.push(r); ui.open[r.id] = true; markDirty(); paint();
     });
     var ok = document.getElementById('spCfOk');
@@ -614,7 +609,7 @@ var ScoutPlan = (function () {
       var c = ui.cf, name = String(c.name || '').trim();
       if (!name) { toast('⚠️ ' + tt('תנו שם לגידול', 'ใส่ชื่อพืช', 'أدخل اسم المحصول')); return; }
       var k = 'c' + uid();
-      CUSTOM.push({ k: k, name: name, m: c.m, cyc: Number(c.cyc) || 100, dpp: Number(c.dpp) || 5, min: Number(c.min) || 12, hot: Number(c.hot) || 0, plants: Number(c.plants) || 2, pests: String(c.pests || '').trim() });
+      CUSTOM.push({ k: k, name: name, m: c.m, cyc: Number(c.cyc) || 100, dph: Number(c.dph) || 25, pests: String(c.pests || '').trim() });
       ui.data.custom = CUSTOM;
       var r = newRow(k); ui.data.rows.push(r); ui.open[r.id] = true;
       ui.addT = k; ui.cf = null; markDirty(); paint();
@@ -871,7 +866,7 @@ var ScoutPlan = (function () {
       var w = document.getElementById('spW' + i); if (w) w.textContent = tt('ניטור', 'ติดตาม', 'رصد') + ': ' + (c.iv.length ? ivText(c.iv) : tt('אין פס בתמחור', 'ไม่มีแถบคิดราคา', 'لا شريط مسعّر'));
       function set(k, v) { var el = document.getElementById('spO' + i + k); if (el) el.innerHTML = v; }
       var kd = document.getElementById('spK' + i);
-      if (kd) kd.textContent = c.pts + ' ' + tt('נק׳ לביקור', 'จุด/ครั้ง', 'نقطة/زيارة') + ' · ' + num(c.dph, 1) + ' ' + tt('ד׳ לשעה', 'ดูนัม/ชม.', 'دونم/ساعة');
+      if (kd) kd.textContent = num(c.field, 1) + ' ' + tt('שעות בשטח לביקור', 'ชม.ในแปลง/ครั้ง', 'ساعات ميدانية/زيارة');
       set('h', num(c.hv, 2)); set('w', c.weeks); set('s', num(c.hrs, 0));
       set('r', '₪' + num(c.rateEff, 1)); set('m', c.bill === 'season' ? '' : '× ' + c.bm + ' ' + tt('חודשים', 'เดือน', 'أشهر'));
       set('q', '₪' + num(c.hourly, 0)); set('v', '₪' + num(c.pdv, 1)); set('d', '<b>' + money(c.pd) + '</b>'); set('p', '<b>' + money(c.price) + '</b>');
@@ -985,16 +980,17 @@ var ScoutPlan = (function () {
       o.a += a; o.p += c.price; o.h += c.hrs; if (c.bill !== 'season') o.mo += (Number(r.rate) || 0) * a;
     });
     var gs = ['date', 'field', 'vine', 'mango'].filter(function (g) { return G[g]; });
-    var h = '<thead><tr><th>' + [tt('ענף', 'สาขา', 'الفرع'), tt('דונם', 'ดูนัม', 'دونم'), tt('₪ לדונם', '₪/ดูนัม', '₪/دونم'), tt('חיוב לפי', 'คิดตาม', 'الفوترة حسب'), tt('ביקורים בשבוע', 'ครั้ง/สัปดาห์', 'زيارات أسبوعياً'),
+    var h = '<thead><tr><th>' + [tt('ענף', 'สาขา', 'الفرع'), tt('דונם', 'ดูนัม', 'دونم'), tt('₪ לדונם', '₪/ดูนัม', '₪/دونم'), tt('חיוב לפי', 'คิดตาม', 'الفوترة حسب'), tt('ביקורים בשבוע', 'ครั้ง/สัปดาห์', 'زيارات أسبوعياً'), tt('ד׳ לשעה', 'ดูนัม/ชม.', 'دونم/ساعة'),
       tt('חיוב חודשי', 'ต่อเดือน', 'شهرياً'), tt('הכנסה לעונה', 'รายได้ฤดู', 'دخل الموسم'), tt('שעות', 'ชม.', 'ساعات'), tt('₪ לשעה', '₪/ชม.', '₪/ساعة'), tt('חלק מההכנסה', 'สัดส่วน', 'الحصة')].join('</th><th>') + '</th></tr></thead><tbody>';
     gs.forEach(function (g) {
-      var o = G[g], rr = o.rows, cr = brCommon(rr, 'rate'), cb = brCommon(rr, 'bill'), cv = brCommon(rr, 'vpw');
+      var o = G[g], rr = o.rows, cr = brCommon(rr, 'rate'), cb = brCommon(rr, 'bill'), cv = brCommon(rr, 'vpw'), cd = brCommon(rr, 'dph');
       var mixed = tt('שונה בין שורות', 'ต่างกัน', 'مختلف');
       h += '<tr><td><span class="sp-dot" style="background:' + COL[g] + '"></span><b>' + grpName(g) + '</b> <span class="sp-muted">(' + rr.length + ')</span></td>' +
         '<td class="n">' + num(o.a, 0) + '</td>' +
         '<td class="sp-num">' + (dun ? '<input class="form-input sp-sm" type="number" step="0.5" data-sp-g="' + g + ':rate" value="' + (cr == null ? '' : cr) + '" placeholder="' + mixed + '">' : '—') + '</td>' +
         '<td>' + (dun ? '<select class="form-input sp-bill" data-sp-g="' + g + ':bill">' + (cb == null ? '<option value="" selected>' + mixed + '</option>' : '') + BILLS.map(function (b) { return '<option value="' + b + '"' + (cb === b ? ' selected' : '') + '>' + billName(b) + '</option>'; }).join('') + '</select>' : '—') + '</td>' +
         '<td class="sp-num"><input class="form-input sp-sm" type="number" step="0.5" min="0" data-sp-g="' + g + ':vpw" value="' + (cv == null ? '' : cv) + '" placeholder="' + mixed + '"></td>' +
+        '<td class="sp-num"><input class="form-input sp-sm" type="number" step="1" min="1" data-sp-g="' + g + ':dph" value="' + (cd == null ? '' : cd) + '" placeholder="' + mixed + '"></td>' +
         '<td class="n">' + (dun && o.mo ? money(o.mo) : '—') + '</td>' +
         '<td class="n"><b>' + money(o.p) + '</b></td><td class="n">' + num(o.h, 0) + '</td>' +
         '<td class="n">' + (o.h ? '₪' + num(o.p / o.h, 0) : '—') + '</td><td class="n">' + (tP ? Math.round(o.p / tP * 100) + '%' : '—') + '</td></tr>';
@@ -1026,7 +1022,7 @@ var ScoutPlan = (function () {
       if (!r.on) return;
       var c = calc(r); tP += c.price;
       lines.push(rowName(r) + ' — ' + r.area + ' ' + tt('ד׳', 'ดูนัม', 'دونم') + ' | ' + tt('גידול', 'ปลูก', 'محصول') + ' ' + cropLen(r) + ' ' + tt('ימים', 'วัน', 'أيام') + ' | ' + tt('ניטור', 'ติดตาม', 'رصد') + ' ' + ivText(c.iv) +
-        ' | ' + c.pts + ' ' + tt('נק׳ לביקור', 'จุด/ครั้ง', 'نقطة/زيارة') + ' (' + r.dpp + ' ' + tt('ד׳ לנקודה', 'ดูนัม/จุด', 'دونم/نقطة') + ', ' + r.min + ' ' + tt('דק׳', 'นาที', 'دقيقة') + ')' +
+        ' | ' + num(c.dph, 0) + ' ' + tt('ד׳ לשעה', 'ดูนัม/ชม.', 'دونم/ساعة') +
         ' | ' + c.weeks + ' ' + tt('שבועות', 'สัปดาห์', 'أسابيع') + ', ' + num(c.hrs, 0) + ' ' + tt('שעות', 'ชม.', 'ساعات') +
         ' | ₪' + num(c.hourly, 0) + ' ' + tt('לשעה', '/ชม.', '/ساعة') + ' | ₪' + num(c.pdv, 1) + ' ' + tt('לדונם לביקור', '/ดูนัม/ครั้ง', '/دونم/زيارة') + ' | ' + money(c.pd) + ' ' + tt('לדונם לעונה', '/ดูนัม/ฤดู', '/دونم/موسم') + ' | ' + tt('מחיר סגור', 'ราคาเหมา', 'سعر مغلق') + ' ' + money(c.price));
       (r.subs || []).filter(function (sb) { return !sb.pr; }).forEach(function (sb) { var x = subSpan(r, sb); lines.push('   · ' + (sb.name || '') + ' ' + dm(x[0]) + '–' + dm(x[1])); });
@@ -1043,7 +1039,7 @@ var ScoutPlan = (function () {
     var body = ui.data.rows.filter(function (r) { return r.on; }).map(function (r) {
       var c = calc(r); tP += c.price; tA += Number(r.area) || 0;
       var notes = (r.subs || []).filter(function (sb) { return !sb.pr; }).map(function (sb) { var x = subSpan(r, sb); return esc(sb.name || '') + ' ' + dm(x[0]) + '–' + dm(x[1]); }).join('<br>');
-      return '<tr><td>' + esc(rowName(r)) + '</td><td>' + r.area + '</td><td>' + cropLen(r) + '</td><td>' + esc(ivText(c.iv)) + (notes ? '<br><small style="color:#777">' + notes + '</small>' : '') + '</td><td>' + r.dpp + ' / ' + r.min + ' / ' + (r.hot || 0) + ' / ' + (r.plants || 0) + ' → ' + c.pts + '</td><td>' + num(c.hv, 2) +
+      return '<tr><td>' + esc(rowName(r)) + '</td><td>' + r.area + '</td><td>' + cropLen(r) + '</td><td>' + esc(ivText(c.iv)) + (notes ? '<br><small style="color:#777">' + notes + '</small>' : '') + '</td><td>' + num(c.dph, 0) + '</td><td>' + num(c.hv, 2) +
         '</td><td>' + c.weeks + '</td><td>' + num(c.hrs, 0) + '</td><td>₪' + num(c.pdv, 1) + '</td><td><b>' + money(c.pd) + '</b></td><td><b>' + money(c.price) + '</b></td></tr>';
     }).join('');
     var P = ui.data.params;
@@ -1053,7 +1049,7 @@ var ScoutPlan = (function () {
       'tr.tot td{font-weight:700;background:#eef6f1;}@page{size:A4 landscape;margin:10mm;}</style></head><body><h1>' + esc(title) + '</h1>' +
       '<p>' + esc(pricingLine()) + '</p>' +
       (function () { var T0 = totals(); return '<p><b>' + tt('הכנסה', 'รายได้', 'الدخل') + ' ' + money(T0.tP) + (T0.tH ? ' · ₪' + num(T0.tP / T0.tH, 0) + ' ' + tt('לשעה', '/ชม.', '/ساعة') : '') + ' · ' + tt('רכב', 'รถ', 'مركبة') + ' ' + money(T0.veh) + ' · ' + tt('נשאר אחרי רכב', 'เหลือหลังค่ารถ', 'المتبقي بعد المركبة') + ' ' + money(T0.net) + (T0.tH ? ' (₪' + num(T0.net / T0.tH, 0) + ' ' + tt('לשעה', '/ชม.', '/ساعة') + ')' : '') + '</b></p>'; })() +
-      '<table><thead><tr><th>' + [tt('גידול', 'พืช', 'المحصول'), tt('שטח (ד׳)', 'พื้นที่', 'المساحة'), tt('אורך גידול (ימים)', 'ระยะปลูก (วัน)', 'مدة المحصول (أيام)'), tt('חלון ניטור', 'ช่วงติดตาม', 'نافذة المراقبة'), tt('מפתח: ד׳ לנקודה / דק׳ / מכוונות / עצים → נקודות', 'แผนสุ่ม', 'مفتاح العينات'),
+      '<table><thead><tr><th>' + [tt('גידול', 'พืช', 'المحصول'), tt('שטח (ד׳)', 'พื้นที่', 'المساحة'), tt('אורך גידול (ימים)', 'ระยะปลูก (วัน)', 'مدة المحصول (أيام)'), tt('חלון ניטור', 'ช่วงติดตาม', 'نافذة المراقبة'), tt('ד׳ לשעה', 'ดูนัม/ชม.', 'دونم/ساعة'),
         tt('שעות לביקור', 'ชม./ครั้ง', 'ساعات/زيارة'), tt('שבועות', 'สัปดาห์', 'أسابيع'), tt('שעות בעונה', 'ชม.ทั้งฤดู', 'ساعات الموسم'), tt('₪ לדונם לביקור', '₪/ดูนัม/ครั้ง', '₪/دونم/زيارة'),
         tt('₪ לדונם לעונה', '₪/ดูนัม/ฤดู', '₪/دونم/موسم'), tt('מחיר סגור', 'ราคาเหมา', 'سعر مغلق')].join('</th><th>') + '</th></tr></thead><tbody>' + body +
       '<tr class="tot"><td>' + tt('סה״כ', 'รวม', 'المجموع') + '</td><td>' + num(tA, 0) + '</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td>' + (tA ? money(tP / tA) : '') + '</td><td>' + money(tP) + '</td></tr></tbody></table></body></html>';
