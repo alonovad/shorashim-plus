@@ -28,7 +28,12 @@
  * across all three and lists that week's crops, dunams, hours and scouts.
  * Two ways to price (params.mode):
  *   hour   — closed price = season hours × hourly cost × (1 + margin)
- *   dunam  — each row has a rate per dunam (params.per: per month of
+ *   dunam  — each row has a rate per dunam and its own billing basis
+ *            (row.bill: 'mon' = months with monitoring, 'year' = all 12
+ *            months whatever is active, 'season' = once a season). The
+ *            branch panel sets rate, basis and visits for every row of a
+ *            branch at once (גד״ש 5 × 12, כרם 15 × months, מטעים 10 ...).
+ *            (legacy params.per: per month of
  *            monitoring, or per season); closed price = rate × area (× the
  *            calendar months its priced sub-bars touch). The hourly rate is
  *            then a result: closed price ÷ season hours.
@@ -52,7 +57,7 @@
  *       YYYY = the season's start year, season = 1 Sep YYYY – 31 Aug YYYY+1)
  *   { params: {mode, per, rate, fix, mg, veh, cars, hpd, pre, post, ovl, dps},
  *     custom: [{ k, name, m, dpp, min, hot, plants, cyc, pests }],
- *     rows: [{ id, t, label, on, area, rate, dpp, min, hot, plants, vpw, plant, harv, start, end, cs, ce,
+ *     rows: [{ id, t, label, on, area, rate, bill, dpp, min, hot, plants, vpw, plant, harv, start, end, cs, ce,
  *              subs: [{ id, name, auto, pr, s, e }] }] }
  *   crop period keys per model: field plant→harv, vine start→harv, win start→end, dates cs→ce
  */
@@ -65,6 +70,9 @@ var ScoutPlan = (function () {
   var MODEL_G = { field: 'field', vine: 'vine', win: 'mango', dates: 'date' };
   var SPANK = { field: ['plant', 'harv'], vine: ['start', 'harv'], win: ['start', 'end'], dates: ['cs', 'ce'] };
   var CUSTOM = [];
+  // What each branch is charged, as agreed per dunam (₪): rate, billing basis, visits a week.
+  var BR_DEF = { field: { rate: 5, bill: 'year', vpw: 1 }, vine: { rate: 15, bill: 'mon', vpw: 1 }, mango: { rate: 10, bill: 'mon', vpw: 0.5 } };
+  var BILLS = ['mon', 'year', 'season'];
   var ui = { y: seasonOf(new Date()), data: null, dirty: false, addT: 'potato', open: {}, cf: null, cw: null, sat: null };
   var SAT_PREFIX = 'shorashim-sentinel-', SAT_KEEP_DAYS = 760;
   var TREE_CROPS = ['תמר', 'מנגו', 'גפן', 'פרדס', 'אבוקדו', 'זית', 'רימון']; // DATA KEY: app crop_type values that are orchards
@@ -111,6 +119,10 @@ var ScoutPlan = (function () {
     Object.keys(T).forEach(function (k) { T[k].g = MODEL_G[T[k].m]; });
     return T;
   }
+  function billOf(r) { return BILLS.indexOf(r.bill) >= 0 ? r.bill : (ui.data && ui.data.params.per === 'season' ? 'season' : 'mon'); }
+  function billName(b) {
+    return { mon: tt('חודשי ניטור', 'เดือนที่ติดตาม', 'أشهر الرصد'), year: tt('12 חודשים קבוע', '12 เดือนคงที่', '12 شهراً ثابتة'), season: tt('פעם בעונה', 'ครั้งต่อฤดู', 'مرة بالموسم') }[b];
+  }
   function grpName(g) {
     return { date: tt('תמרים', 'อินทผลัม', 'تمور'), field: tt('גד״ש', 'พืชไร่', 'محاصيل حقلية'), vine: tt('כרם', 'ไร่องุ่น', 'كرم'), mango: tt('מטעים', 'สวนผลไม้', 'بساتين') }[g] || g;
   }
@@ -124,6 +136,11 @@ var ScoutPlan = (function () {
   function autoSub() { return { id: uid(), name: tt('ניטור שבועי', 'ติดตามรายสัปดาห์', 'رصد أسبوعي'), auto: true, pr: true }; }
   function newRow(t) {
     var y = ui.y, T = types()[t] || types().potato, r = { id: uid(), t: t, label: '', on: true, area: 100, dpp: T.dpp, min: T.min, hot: T.hot, plants: T.plants, vpw: 1 };
+    var bd = BR_DEF[MODEL_G[T.m]];
+    // a new row joins its branch: same rate, basis and visits as the rows already there, else the agreed default
+    var sib = ui.data && ui.data.rows.filter(function (x) { return types()[x.t] && types()[x.t].g === MODEL_G[T.m]; })[0];
+    if (sib) { r.rate = sib.rate; r.bill = sib.bill; r.vpw = sib.vpw; }
+    else if (bd) { r.rate = bd.rate; r.bill = bd.bill; r.vpw = bd.vpw; }
     if (T.m === 'dates') {
       r.cs = iso(y + 1, 2, 20); r.ce = iso(y + 1, 8, 15);
       r.subs = [{ id: uid(), name: tt('עש התמר הקטן', 'มอดอินทผลัมเล็ก', 'عثة التمر الصغرى'), auto: false, pr: true, s: iso(y + 1, 4, 1), e: iso(y + 1, 6, 30) },
@@ -178,6 +195,11 @@ var ScoutPlan = (function () {
         var TT = T[r.t]; r.dpp = TT.dpp; r.plants = TT.plants; r.hot = TT.hot;
         r.min = Number(r.prod) ? Math.round(60 * r.dpp / Number(r.prod) * 10) / 10 : TT.min;
       }
+      if (BILLS.indexOf(r.bill) < 0) {
+        var bd = BR_DEF[MODEL_G[m]];
+        if (bd) { r.rate = bd.rate; r.bill = bd.bill; r.vpw = bd.vpw; }
+        else r.bill = d.params && d.params.per === 'season' ? 'season' : 'mon';
+      }
       if (m === 'field' && !r.harv && r.plant) r.harv = addDays(r.plant, Number(r.cyc) || T[r.t].cyc || 100);
       if (m === 'dates' && !r.cs) { var n = newRow('date'); r.cs = n.cs; r.ce = n.ce; }
       if (!Array.isArray(r.subs)) {
@@ -230,13 +252,14 @@ var ScoutPlan = (function () {
     wk.forEach(function (v, j) { if (v) { var t = new Date(S0() + (j * 7 + 3) * DAY); mset[t.getUTCFullYear() * 12 + t.getUTCMonth()] = 1; } });
     var months = Object.keys(mset).length;
     var hrs = wk.reduce(function (s, v) { return s + v; }, 0), k = P.rate * (1 + P.mg / 100), price, pdv;
+    var bill = billOf(r), bm = bill === 'year' ? 12 : bill === 'season' ? (hrs ? 1 : 0) : months;
     if (P.mode === 'dunam') {
-      price = (Number(r.rate) || 0) * area * (P.per === 'month' ? months : (hrs ? 1 : 0));
+      price = (Number(r.rate) || 0) * area * bm;
       pdv = visits && area ? price / visits / area : 0;
     } else { price = hrs * k; pdv = area ? hv * k / area : 0; }
     var pd = area ? price / area : 0;
     return { pts: pts, dph: field ? area / field : 0, iv: iv, wk: wk, weeks: weeks, visits: visits, hv: hv, hrs: hrs, price: price, pdv: pdv, pd: pd,
-      months: months, hourly: hrs ? price / hrs : 0, rateEff: P.per === 'month' ? (months ? pd / months : 0) : pd };
+      months: months, bill: bill, bm: bm, hourly: hrs ? price / hrs : 0, rateEff: bill === 'season' ? pd : (bm ? pd / bm : 0) };
   }
   function rowName(r) { var n = types()[r.t].name; return r.label ? n + ' — ' + r.label : n; }
   function ivText(iv) { return iv.map(function (x) { return (x[2] ? x[2] + ' ' : '') + dm(x[0]) + '–' + dm(x[1]); }).join(', '); }
@@ -255,7 +278,7 @@ var ScoutPlan = (function () {
       '.sp-satf{display:flex;flex-wrap:wrap;gap:6px 14px;margin:8px 0;font-size:.8rem;}.sp-satf label{display:inline-flex;gap:4px;align-items:center;}' +
       '.sp-satp{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;}.sp-satp label{display:flex;flex-direction:column;font-size:.7rem;color:#555;gap:2px;}.sp-satp .form-input{margin:0;padding:6px 7px;font-size:.84rem;width:auto;}' +
       '.sp-sat .sp-tbl select.form-input{margin:0;padding:4px 6px;font-size:.78rem;width:auto;}.sp-satsub td{font-size:.7rem;color:#555;background:#fcfcfa;}' +
-      '.sp-satprev{margin-top:10px;padding:10px;border:2px solid #2f6b4f;border-radius:10px;background:#f4faf6;}.sp-satprev .sp-tbl{min-width:640px;}.sp-up{color:#1b7a3a;}.sp-dn{color:#b3261e;}.sp-ghost{background:#fff!important;color:#333!important;border:1px solid #bbb!important;}' +
+      '.sp-br{min-width:760px;}.sp-br td{white-space:nowrap;}.sp-dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-inline-end:6px;vertical-align:-1px;}.sp-bill{font-size:.72rem!important;padding:2px 4px!important;margin-top:3px;width:auto!important;}.sp-satprev{margin-top:10px;padding:10px;border:2px solid #2f6b4f;border-radius:10px;background:#f4faf6;}.sp-satprev .sp-tbl{min-width:640px;}.sp-up{color:#1b7a3a;}.sp-dn{color:#b3261e;}.sp-ghost{background:#fff!important;color:#333!important;border:1px solid #bbb!important;}' +
       '.sp-ins{background:#f6f5f0;border-inline-start:4px solid #b8661a;padding:8px 12px;font-size:.85rem;margin:0 0 10px;}' +
       '.sp-h{font-weight:800;font-size:.95rem;margin:14px 0 6px;}' +
       '.sp-row{display:grid;grid-template-columns:130px minmax(0,1fr);align-items:center;border-bottom:1px solid #eee;}' +
@@ -393,7 +416,6 @@ var ScoutPlan = (function () {
     var dun = P.mode === 'dunam';
     function sel(k, opts) { return '<select class="form-input" data-sp-p="' + k + '">' + opts.map(function (o) { return '<option value="' + o[0] + '"' + (P[k] === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>'; }
     var par0 = '<label>' + tt('שיטת תמחור', 'วิธีคิดราคา', 'طريقة التسعير') + sel('mode', [['hour', tt('לפי עלות שעה', 'ตามค่าแรงต่อชม.', 'حسب تكلفة الساعة')], ['dunam', tt('לפי ₪ לדונם', 'ตาม ₪ ต่อดูนัม', 'حسب ₪ للدونم')]]) + '</label>' +
-      '<label>' + tt('תעריף לדונם לפי', 'ราคาต่อดูนัมต่อ', 'سعر الدونم لكل') + sel('per', [['month', tt('חודש ניטור', 'เดือนที่ติดตาม', 'شهر رصد')], ['season', tt('עונה שלמה', 'ทั้งฤดู', 'موسم كامل')]]) + '</label>' +
       '<label>' + tt('הוצאות רכב לשנה, לרכב (₪)', 'ค่ารถต่อปีต่อคัน (₪)', 'مصاريف المركبة سنوياً (₪)') + '<input class="form-input" type="number" step="1000" data-sp-p="veh" value="' + P.veh + '"></label>' +
       '<label>' + tt('מספר רכבים', 'จำนวนรถ', 'عدد المركبات') + '<input class="form-input" type="number" step="1" data-sp-p="cars" value="' + P.cars + '"></label>';
     var par = [
@@ -420,7 +442,7 @@ var ScoutPlan = (function () {
         '<td class="sp-num">' + numIn(i, 'area', r.area, 1) + '</td><td>' + winCell(r, i) + '</td>' +
         '<td class="sp-num">' + numIn(i, 'vpw', r.vpw, 0.5) + '</td><td>' + keyCell(r, i) + '</td>' +
         ['h', 'w', 's'].map(function (k) { return '<td class="n" id="spO' + i + k + '"></td>'; }).join('') +
-        (dun ? '<td class="sp-num">' + numIn(i, 'rate', Number(r.rate) || 0, 0.5) + '<div class="sp-muted" id="spO' + i + 'm"></div></td>' : '<td class="n" id="spO' + i + 'r"></td>') +
+        (dun ? '<td class="sp-num">' + numIn(i, 'rate', Number(r.rate) || 0, 0.5) + '<select class="form-input sp-bill" ' + rk(i, 'bill') + '>' + BILLS.map(function (b) { return '<option value="' + b + '"' + (billOf(r) === b ? ' selected' : '') + '>' + billName(b) + '</option>'; }).join('') + '</select><div class="sp-muted" id="spO' + i + 'm"></div></td>' : '<td class="n" id="spO' + i + 'r"></td>') +
         ['q', 'v', 'd', 'p'].map(function (k) { return '<td class="n" id="spO' + i + k + '"></td>'; }).join('') +
         '<td><button class="sp-x" data-no-sticky data-sp-del="' + i + '" title="' + tt('הסר', 'ลบ', 'حذف') + '">✕</button></td></tr>';
     }).join('');
@@ -430,7 +452,7 @@ var ScoutPlan = (function () {
     var head = [tt('כלול', 'รวม', 'تضمين'), tt('גידול ומזיקי מטרה', 'พืชและศัตรูพืช', 'المحصول والآفات'), tt('שטח (ד׳)', 'พื้นที่ (ดูนัม)', 'المساحة (دونم)'), tt('תקופת גידול ופסי ניטור', 'ช่วงปลูกและแถบติดตาม', 'فترة المحصول وأشرطة الرصد'),
       tt('ביקורים בשבוע', 'ครั้ง/สัปดาห์', 'زيارات أسبوعياً'), tt('מפתח דגימה', 'แผนสุ่มตัวอย่าง', 'مفتاح أخذ العينات'), tt('שעות לביקור', 'ชม./ครั้ง', 'ساعات/زيارة'), tt('שבועות', 'สัปดาห์', 'أسابيع'),
       tt('שעות בעונה', 'ชม.ทั้งฤดู', 'ساعات الموسم'),
-      (P.per === 'month' ? tt('₪ לדונם לחודש', '₪/ดูนัม/เดือน', '₪/دونم/شهر') : tt('₪ לדונם לעונה (תעריף)', '₪/ดูนัม/ฤดู', '₪/دونم/موسم')) + (dun ? ' ✎' : ''),
+      (dun ? tt('₪ לדונם ✎ וחיוב לפי', '₪/ดูนัม ✎ คิดตาม', '₪/دونم ✎ والفوترة') : tt('₪ לדונם לחודש', '₪/ดูนัม/เดือน', '₪/دونم/شهر')),
       tt('₪ לשעה', '₪/ชม.', '₪/ساعة') + (dun ? ' (' + tt('נגזר', 'คำนวณ', 'مشتق') + ')' : ''),
       tt('₪ לדונם לביקור', '₪/ดูนัม/ครั้ง', '₪/دونم/زيارة'), tt('₪ לדונם לעונה', '₪/ดูนัม/ฤดู', '₪/دونم/موسم'), tt('מחיר סגור', 'ราคาเหมา', 'سعر مغلق'), ''];
 
@@ -443,6 +465,7 @@ var ScoutPlan = (function () {
         '<div class="sp-kpi"><b id="spKh"></b><span id="spKhL"></span></div><div class="sp-kpi"><b id="spKp"></b><span id="spKpL"></span></div>' +
         '<div class="sp-kpi"><b id="spKs"></b><span>' + tt('פקחים נדרשים בשיא', 'จำนวนผู้ตรวจที่ต้องการ', 'المراقبون المطلوبون في الذروة') + '</span></div></div>' +
       '<div class="sp-econ" id="spEcon"></div>' +
+      '<div class="sp-h">' + tt('תמחור לפי ענף', 'ราคาตามสาขา', 'التسعير حسب الفرع') + '</div><div class="sp-wrap"><table class="sp-tbl sp-br" id="spBr"></table></div>' +
       '<p class="sp-ins" id="spIns"></p>' +
       '<div class="sp-h">' + tt('לוח העונה', 'ตารางฤดู', 'جدول الموسم') + '</div><div id="spGantt">' + ganttHtml() + '</div>' +
       '<div class="sp-row" style="border:0;margin-top:8px;"><div class="nm sp-muted">' + tt('דונם בניטור', 'ดูนัมที่ติดตาม', 'دونم قيد الرصد') + '</div><div class="sp-cols dun" data-sp-cur="1" id="spDun"></div></div>' +
@@ -521,7 +544,14 @@ var ScoutPlan = (function () {
       if (k === 'label') { var nm = document.getElementById('spN' + i); if (nm) nm.textContent = rowName(r); }
       markDirty(); refreshAutoDates(); update();
     }
-    box.addEventListener('input', onEdit);
+    box.addEventListener('input', function (e) { if (!e.target.getAttribute('data-sp-g')) onEdit(e); });
+    box.addEventListener('change', function (e) {
+      var gk = e.target.getAttribute && e.target.getAttribute('data-sp-g'); if (!gk) return;
+      var g = gk.split(':')[0], k = gk.split(':')[1], v = e.target.value; if (v === '') return;
+      ui.data.rows.forEach(function (r) { if (types()[r.t].g === g) r[k] = k === 'bill' ? v : (Number(v) || 0); });
+      // repaint after the event: change fires inside blur, and replacing the field mid-blur throws
+      markDirty(); setTimeout(paint, 0);
+    });
     box.addEventListener('change', function (e) { if (e.target.tagName === 'SELECT' && e.target.getAttribute('data-sp-c')) onEdit(e); });
     box.addEventListener('click', function (e) {
       var t = e.target;
@@ -650,9 +680,9 @@ var ScoutPlan = (function () {
     var fs = satFarms().filter(function (f) { return st.on[f.id]; });
     if (!fs.length) { toast('⚠️ ' + tt('בחרו לפחות משק אחד', 'เลือกอย่างน้อยหนึ่งฟาร์ม', 'اختر مزرعة واحدة على الأقل')); return; }
     if (!(st.from < st.to)) { toast('⚠️ ' + tt('תאריך ההתחלה צריך להיות לפני הסוף', 'วันเริ่มต้องก่อนวันสิ้นสุด', 'يجب أن يسبق البدء النهاية')); return; }
-    st.busy = true; st.res = null; st.prev = null; paint();
-    var today = todayIso(), end = st.to < today ? st.to : today, docs = {}, errs = 0, quota = false;
-    var fn = (typeof firebase !== 'undefined' && firebase.app && firebase.app().functions) ? firebase.app().functions('us-central1').httpsCallable('sentinelNdvi', { timeout: 125000 }) : null;
+    st.busy = true; st.prog = ''; st.res = null; st.prev = null; paint();
+    var today = todayIso(), end = st.to < today ? st.to : today, docs = {}, errs = 0, quota = 0;
+    var canPull = typeof Satellite !== 'undefined' && Satellite.pull && typeof firebase !== 'undefined' && firebase.app && firebase.app().functions;
     var chain = Promise.resolve();
     fs.forEach(function (f) {
       chain = chain.then(function () { return DB.loadAsync(SAT_PREFIX + f.id); }).then(function (d) {
@@ -662,43 +692,19 @@ var ScoutPlan = (function () {
           if (!pts.length) return true;
           return pts[0].d > addDays(st.from, 20) || pts[pts.length - 1].d < addDays(end, -20);
         });
-        if (!need.length || !fn) return;
-        var jobs = [];
-        for (var i = 0; i < need.length; i += 30) jobs.push(need.slice(i, i + 30));
-        var c2 = Promise.resolve(), got = false;
-        jobs.forEach(function (g) {
-          c2 = c2.then(function () {
-            return fn({ from: st.from, to: today, plots: g.map(function (p) {
-              return { id: p.id, rings: p.rings.map(function (r) { return r.map(function (q) { return [Number(q.lng), Number(q.lat)]; }); }) };
-            }) }).then(function (res) {
-              var out = (res && res.data && res.data.plots) || {};
-              g.forEach(function (p) {
-                var r = out[String(p.id)];
-                if (!r || r.err) { errs++; if (r && r.err === 'quota') quota = true; return; }
-                var byD = {};
-                (D.plots[p.id] || []).forEach(function (q) { byD[q.d] = q; });
-                (r.pts || []).forEach(function (q) { byD[q.d] = q; });
-                var keepFrom = addDays(today, -SAT_KEEP_DAYS);
-                D.plots[p.id] = Object.keys(byD).sort().filter(function (x) { return x >= keepFrom; }).map(function (x) { return byD[x]; });
-                D.fetched[p.id] = today; got = true;
-              });
-            }, function () { errs += g.length; });
-          });
-        });
-        return c2.then(function () {
-          if (!got || !isMgr()) return;
-          D.updated = Date.now(); D.by = (window.currentUser || {}).name || '';
-          var clean = JSON.parse(JSON.stringify(D));
-          return (DB.saveAsync ? DB.saveAsync(SAT_PREFIX + f.id, clean) : Promise.resolve(DB.save(SAT_PREFIX + f.id, clean))).catch(function () {});
-        });
+        if (!need.length || !canPull) return;
+        // batched, saved as it goes, and waits out Copernicus' per-minute limit (satellite.js)
+        return Satellite.pull(f.id, [{ from: st.from, plots: need }], function (t) {
+          st.prog = f.name + ' ' + t; var b = document.getElementById('spSatRun'); if (b) b.textContent = '⏳ ' + st.prog;
+        }).then(function (r) { docs[f.id] = satDoc(r.doc); errs += r.errs; quota += r.quota; }, function () { errs += need.length; });
       });
     });
     chain.then(function () {
-      st.busy = false; st.res = satClassify(fs, docs);
-      if (quota) toast('⚠️ ' + tt('נגמרה המכסה החודשית של Copernicus — חלק מהחלקות בלי נתונים', 'โควตาหมด', 'نفدت الحصة'));
+      st.busy = false; st.prog = ''; st.res = satClassify(fs, docs);
+      if (quota) toast('⚠️ ' + quota + ' ' + tt('חלקות לא נמשכו — Copernicus עדיין מגביל קריאות. מה שנמשך נשמר; לחצו בדוק שוב בעוד כמה דקות.', 'แปลงยังไม่ดึง ลองอีกครั้งภายหลัง', 'قطع لم تُجلب — حاول لاحقاً'));
       else if (errs) toast('⚠️ ' + errs + ' ' + tt('חלקות לא נמשכו מהלוויין', 'แปลงดึงไม่ได้', 'قطع لم تُجلب'));
       paint();
-    }, function (e) { st.busy = false; toast('❌ ' + String((e && e.message) || e)); paint(); });
+    }, function (e) { st.busy = false; st.prog = ''; toast('❌ ' + String((e && e.message) || e)); paint(); });
   }
   function satClassify(fs, docs) {
     var st = ui.sat, out = [];
@@ -758,7 +764,7 @@ var ScoutPlan = (function () {
         '<label>' + tt('עד', 'ถึง', 'إلى') + '<input class="form-input" type="date" data-sat="to" value="' + esc(st.to) + '"></label>' +
         '<label>' + tt('סף שיא NDVI', 'NDVI สูงสุดขั้นต่ำ', 'حد ذروة NDVI') + '<input class="form-input" type="number" step="0.05" data-sat="peak" value="' + st.peak + '"></label>' +
         '<label>' + tt('עלייה מעל השפל', 'เพิ่มขึ้นจากต่ำสุด', 'ارتفاع فوق الأدنى') + '<input class="form-input" type="number" step="0.05" data-sat="rise" value="' + st.rise + '"></label>' +
-        '<button class="sp-btn" id="spSatRun" data-no-sticky' + (st.busy ? ' disabled' : '') + '>' + (st.busy ? '⏳ ' + tt('בודק…', 'กำลังตรวจ…', 'جارٍ الفحص…') : '🛰️ ' + tt('בדוק', 'ตรวจ', 'افحص')) + '</button></div>';
+        '<button class="sp-btn" id="spSatRun" data-no-sticky' + (st.busy ? ' disabled' : '') + '>' + (st.busy ? '⏳ ' + (st.prog || tt('בודק…', 'กำลังตรวจ…', 'جارٍ الفحص…')) : '🛰️ ' + tt('בדוק', 'ตรวจ', 'افحص')) + '</button></div>';
     if (st.res) {
       var G = satGroups(), tA = 0, tR = 0, tN = 0;
       var keys = Object.keys(T).filter(function (k) { return T[k].m === 'field'; });
@@ -867,7 +873,7 @@ var ScoutPlan = (function () {
       var kd = document.getElementById('spK' + i);
       if (kd) kd.textContent = c.pts + ' ' + tt('נק׳ לביקור', 'จุด/ครั้ง', 'نقطة/زيارة') + ' · ' + num(c.dph, 1) + ' ' + tt('ד׳ לשעה', 'ดูนัม/ชม.', 'دونم/ساعة');
       set('h', num(c.hv, 2)); set('w', c.weeks); set('s', num(c.hrs, 0));
-      set('r', '₪' + num(c.rateEff, 1)); set('m', P.per === 'month' ? '× ' + c.months + ' ' + tt('חודשים', 'เดือน', 'أشهر') : '');
+      set('r', '₪' + num(c.rateEff, 1)); set('m', c.bill === 'season' ? '' : '× ' + c.bm + ' ' + tt('חודשים', 'เดือน', 'أشهر'));
       set('q', '₪' + num(c.hourly, 0)); set('v', '₪' + num(c.pdv, 1)); set('d', '<b>' + money(c.pd) + '</b>'); set('p', '<b>' + money(c.price) + '</b>');
       if (r.on) { act.push([r, c]); tH += c.hrs; tP += c.price; tA += Number(r.area) || 0; }
     });
@@ -885,6 +891,7 @@ var ScoutPlan = (function () {
       '<span>' + tt('נשאר אחרי רכב', 'เหลือหลังค่ารถ', 'المتبقي بعد المركبة') + ': <b' + (net < 0 ? ' class="neg"' : '') + '>' + money(net) + '</b></span>' +
       '<span>' + tt('נטו לשעה אחרי רכב', 'สุทธิต่อชม.หลังค่ารถ', 'صافي الساعة بعد المركبة') + ': <b' + (net < 0 ? ' class="neg"' : '') + '>' + (tH ? '₪' + num(net / tH, 0) : '—') + '</b></span>';
 
+    brTable(D, C, tP);
     var wk = []; for (var w = 0; w < NW; w++) wk.push(0);
     act.forEach(function (a) { a[1].wk.forEach(function (v, j) { wk[j] += v; }); });
     var peak = Math.max.apply(null, wk), pw = wk.indexOf(peak), cap = P.dps * P.hpd;
@@ -962,10 +969,46 @@ var ScoutPlan = (function () {
       '<span><i style="background:#e4002b"></i>' + tt('יכולת פקח אחד', 'ความสามารถผู้ตรวจ 1 คน', 'قدرة مراقب واحد') + '</span>';
   }
 
+  // One line per branch: its rate, basis and visits (editable for all its rows at once) and what it brings in.
+  function brCommon(rows, k) {
+    var v = rows.map(function (r) { return k === 'bill' ? billOf(r) : Number(r[k]) || 0; });
+    return v.every(function (x) { return x === v[0]; }) ? v[0] : null;
+  }
+  function brTable(D, C, tP) {
+    var el = document.getElementById('spBr'); if (!el) return;
+    var T = types(), dun = D.params.mode === 'dunam', G = {};
+    D.rows.forEach(function (r, i) {
+      var g = T[r.t].g, o = G[g] = G[g] || { rows: [], a: 0, p: 0, h: 0, mo: 0 };
+      o.rows.push(r);
+      if (!r.on) return;
+      var c = C[i], a = Number(r.area) || 0;
+      o.a += a; o.p += c.price; o.h += c.hrs; if (c.bill !== 'season') o.mo += (Number(r.rate) || 0) * a;
+    });
+    var gs = ['date', 'field', 'vine', 'mango'].filter(function (g) { return G[g]; });
+    var h = '<thead><tr><th>' + [tt('ענף', 'สาขา', 'الفرع'), tt('דונם', 'ดูนัม', 'دونم'), tt('₪ לדונם', '₪/ดูนัม', '₪/دونم'), tt('חיוב לפי', 'คิดตาม', 'الفوترة حسب'), tt('ביקורים בשבוע', 'ครั้ง/สัปดาห์', 'زيارات أسبوعياً'),
+      tt('חיוב חודשי', 'ต่อเดือน', 'شهرياً'), tt('הכנסה לעונה', 'รายได้ฤดู', 'دخل الموسم'), tt('שעות', 'ชม.', 'ساعات'), tt('₪ לשעה', '₪/ชม.', '₪/ساعة'), tt('חלק מההכנסה', 'สัดส่วน', 'الحصة')].join('</th><th>') + '</th></tr></thead><tbody>';
+    gs.forEach(function (g) {
+      var o = G[g], rr = o.rows, cr = brCommon(rr, 'rate'), cb = brCommon(rr, 'bill'), cv = brCommon(rr, 'vpw');
+      var mixed = tt('שונה בין שורות', 'ต่างกัน', 'مختلف');
+      h += '<tr><td><span class="sp-dot" style="background:' + COL[g] + '"></span><b>' + grpName(g) + '</b> <span class="sp-muted">(' + rr.length + ')</span></td>' +
+        '<td class="n">' + num(o.a, 0) + '</td>' +
+        '<td class="sp-num">' + (dun ? '<input class="form-input sp-sm" type="number" step="0.5" data-sp-g="' + g + ':rate" value="' + (cr == null ? '' : cr) + '" placeholder="' + mixed + '">' : '—') + '</td>' +
+        '<td>' + (dun ? '<select class="form-input sp-bill" data-sp-g="' + g + ':bill">' + (cb == null ? '<option value="" selected>' + mixed + '</option>' : '') + BILLS.map(function (b) { return '<option value="' + b + '"' + (cb === b ? ' selected' : '') + '>' + billName(b) + '</option>'; }).join('') + '</select>' : '—') + '</td>' +
+        '<td class="sp-num"><input class="form-input sp-sm" type="number" step="0.5" min="0" data-sp-g="' + g + ':vpw" value="' + (cv == null ? '' : cv) + '" placeholder="' + mixed + '"></td>' +
+        '<td class="n">' + (dun && o.mo ? money(o.mo) : '—') + '</td>' +
+        '<td class="n"><b>' + money(o.p) + '</b></td><td class="n">' + num(o.h, 0) + '</td>' +
+        '<td class="n">' + (o.h ? '₪' + num(o.p / o.h, 0) : '—') + '</td><td class="n">' + (tP ? Math.round(o.p / tP * 100) + '%' : '—') + '</td></tr>';
+    });
+    el.innerHTML = h + '</tbody>';
+  }
   function pricingLine() {
     var P = ui.data.params, veh = (Number(P.veh) || 0) * (Number(P.cars) || 0);
     var how = P.mode === 'dunam'
-      ? tt('תמחור לפי ₪ לדונם', 'คิดราคาตามดูนัม', 'تسعير حسب الدونم') + ' ' + (P.per === 'month' ? tt('לחודש ניטור', 'ต่อเดือน', 'لكل شهر رصد') : tt('לעונה', 'ต่อฤดู', 'للموسم'))
+      ? tt('תמחור לפי ₪ לדונם', 'คิดราคาตามดูนัม', 'تسعير حسب الدونم') + ': ' + ['date', 'field', 'vine', 'mango'].map(function (g) {
+          var rr = ui.data.rows.filter(function (r) { return r.on && types()[r.t].g === g; }); if (!rr.length) return '';
+          var cr = brCommon(rr, 'rate'), cb = brCommon(rr, 'bill');
+          return grpName(g) + ' ' + (cr == null ? tt('לפי גידול', 'ตามพืช', 'حسب المحصول') : money(cr)) + (cb ? (cb === 'season' ? ' ' + tt('לעונה', 'ต่อฤดู', 'للموسم') : ' ' + tt('לחודש', 'ต่อเดือน', 'شهرياً') + ' × ' + (cb === 'year' ? '12' : tt('חודשי ניטור', 'เดือนที่ติดตาม', 'أشهر الرصد'))) : '');
+        }).filter(Boolean).join(' · ')
       : tt('עלות שעה', 'ค่าแรง/ชม.', 'تكلفة الساعة') + ' ' + money(P.rate) + ' | ' + tt('רווח', 'กำไร', 'ربح') + ' ' + P.mg + '%';
     return how + ' | ' + P.fix + ' ' + tt('שעות קבועות לביקור', 'ชม.คงที่ต่อครั้ง', 'ساعات ثابتة/زيارة') + ' | ' + tt('רכב לשנה', 'ค่ารถต่อปี', 'المركبة سنوياً') + ' ' + money(veh);
   }

@@ -22,7 +22,8 @@ var Satellite = (function () {
 
   var PREFIX = 'shorashim-sentinel-';
   var FIRST_DAYS = 400, KEEP_DAYS = 760, OVERLAP_DAYS = 20;
-  var D = null, farmId = null, ui = { view: 'table', idx: 'v', plot: null, date: '', rel: true, pxr: false }, busy = false, map = null;
+  var D = null, farmId = null, ui = { view: 'table', idx: 'v', plot: null, date: '', rel: true, pxr: false, flt: '' }, busy = false, map = null;
+  var TREE = ['תמר', 'מנגו', 'גפן', 'פרדס', 'אבוקדו', 'זית', 'רימון', 'הדרים']; // DATA KEY
 
   function tt(he, th, ar) {
     var lang = (typeof currentLang !== 'undefined') ? currentLang : 'he';
@@ -63,6 +64,28 @@ var Satellite = (function () {
     });
   }
   function farms() { return S().getFarms ? S().getFarms() : []; }
+  // Crop filter: '' all, 'field' every non-orchard plot (incl. unnamed), 'tree' orchards, 'c:<crop>' one crop, 'none' unnamed.
+  function isTree(c) { return TREE.indexOf(String(c || '').trim()) >= 0; }
+  function filtered(list) {
+    var f = ui.flt || '';
+    if (!f) return list;
+    return list.filter(function (p) {
+      if (f === 'field') return !isTree(p.crop);
+      if (f === 'tree') return isTree(p.crop);
+      if (f === 'none') return !p.crop;
+      return f.slice(0, 2) === 'c:' && p.crop === f.slice(2);
+    });
+  }
+  function fltSelect(all) {
+    var by = {}; all.forEach(function (p) { if (p.crop) by[p.crop] = (by[p.crop] || 0) + 1; });
+    var nT = all.filter(function (p) { return isTree(p.crop); }).length, nF = all.length - nT, nN = all.filter(function (p) { return !p.crop; }).length;
+    var o = function (v, t) { return '<option value="' + esc(v) + '"' + (ui.flt === v ? ' selected' : '') + '>' + t + '</option>'; };
+    var h = o('', tt('כל החלקות', 'ทุกแปลง', 'كل القطع') + ' (' + all.length + ')');
+    if (nT && nF) h += o('field', tt('גד״ש וירקות', 'พืชไร่', 'محاصيل حقلية') + ' (' + nF + ')') + o('tree', tt('מטעים', 'สวน', 'بساتين') + ' (' + nT + ')');
+    var ks = Object.keys(by).sort(function (a, b) { return a.localeCompare(b, 'he'); });
+    if (ks.length > 1) h += '<optgroup label="' + tt('לפי גידול', 'ตามพืช', 'حسب المحصول') + '">' + ks.map(function (k) { return o('c:' + k, esc(k) + ' (' + by[k] + ')'); }).join('') + (nN ? o('none', tt('ללא גידול', 'ไม่ระบุพืช', 'بلا محصول') + ' (' + nN + ')') : '') + '</optgroup>';
+    return '<select class="form-input sat-d" id="satFlt" title="' + tt('אילו חלקות להציג ולעדכן', 'แปลงที่จะแสดง', 'القطع المعروضة') + '">' + h + '</select>';
+  }
 
   function load() {
     return new Promise(function (resolve) {
@@ -220,14 +243,15 @@ var Satellite = (function () {
       var row = e.target.closest('[data-plot]');
       if (row) { ui.plot = Number(row.getAttribute('data-plot')); body(); }
     });
-    document.getElementById('satFarm').onchange = function () { farmId = Number(this.value); ui.plot = null; ui.date = ''; load().then(body); };
+    document.getElementById('satFarm').onchange = function () { farmId = Number(this.value); ui.plot = null; ui.date = ''; ui.flt = ''; load().then(body); };
+    root.addEventListener('change', function (e) { if (e.target && e.target.id === 'satFlt') { ui.flt = e.target.value; body(); } });
     body();
   }
 
   function bar() {
     var upd = D.updated ? new Date(D.updated) : null;
     return '<div class="sat-bar">' +
-      (staff() ? '<button class="sat-btn pri" data-a="refresh"' + (busy ? ' disabled' : '') + '>' + (busy ? '⏳ ' + tt('מעדכן…', 'กำลังอัปเดต…', 'جارٍ التحديث…') : '🔄 ' + tt('עדכון מהלוויין', 'อัปเดตจากดาวเทียม', 'تحديث من القمر')) + '</button>' : '') +
+      (staff() ? '<button class="sat-btn pri" data-a="refresh"' + (busy ? ' disabled' : '') + '>' + (busy ? '⏳ ' + (prog || tt('מעדכן…', 'กำลังอัปเดต…', 'جارٍ التحديث…')) : '🔄 ' + tt('עדכון מהלוויין', 'อัปเดตจากดาวเทียม', 'تحديث من القمر')) + '</button>' : '') +
       '<span class="sat-seg">' +
         '<button class="sat-btn' + (ui.idx === 'v' ? ' on' : '') + '" data-a="idx" data-v="v">🌿 NDVI</button>' +
         '<button class="sat-btn' + (ui.idx === 'm' ? ' on' : '') + '" data-a="idx" data-v="m">💧 NDMI</button>' +
@@ -236,6 +260,7 @@ var Satellite = (function () {
         '<button class="sat-btn' + (ui.view === 'table' ? ' on' : '') + '" data-a="view" data-v="table">📋 ' + tt('טבלה', 'ตาราง', 'جدول') + '</button>' +
         '<button class="sat-btn' + (ui.view === 'map' ? ' on' : '') + '" data-a="view" data-v="map">🗺️ ' + tt('מפה', 'แผนที่', 'خريطة') + '</button>' +
       '</span>' : '') +
+      (ui.plot == null ? fltSelect(farmPlots()) : '') +
       (upd ? '<span class="sat-mut">' + tt('עודכן', 'อัปเดต', 'حُدّث') + ' ' + upd.toLocaleDateString() + '</span>' : '') +
     '</div>';
   }
@@ -244,7 +269,8 @@ var Satellite = (function () {
     var el = document.getElementById('satBody');
     if (!el) return;
     if (map) { try { map.remove(); } catch (e) {} map = null; }
-    var list = farmPlots();
+    var all = farmPlots(), list = ui.plot != null ? all : filtered(all);
+    if (all.length && !list.length) { ui.flt = ''; list = all; }
     var any = list.some(function (p) { return series(p.id).length; });
     if (!list.length) { el.innerHTML = '<div class="sat-empty">' + tt('אין במשק חלקות משורטטות על המפה.', 'ฟาร์มนี้ยังไม่มีแปลงที่วาดบนแผนที่', 'لا توجد قطع مرسومة على الخريطة في هذه المزرعة.') + '</div>'; return; }
     if (!any) {
@@ -621,10 +647,79 @@ var Satellite = (function () {
   }
 
   // ── refresh from the satellite (operator+) ──
+  // Copernicus limits requests per minute. Plots go in small batches; any that
+  // come back rate-limited wait a minute and are tried again, and every batch
+  // is saved as it lands, so a long farm (or a closed window) loses nothing.
+  var BATCH = 10, RETRY_ROUNDS = 4, RETRY_WAIT_MS = 65000;
+  var prog = '';
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  // jobs: [{ from, plots }] for one farm. onProg(text) gets progress lines.
+  function pull(fid, jobs, onProg) {
+    onProg = onProg || function () {};
+    if (typeof firebase === 'undefined' || !firebase.app || !firebase.app().functions) return Promise.reject(new Error('no-server'));
+    var fn = firebase.app().functions('us-central1').httpsCallable('sentinelNdvi', { timeout: 125000 });
+    var to = today(), doc = null, errs = 0, quota = 0, notSet = false, denied = false, got = false;
+    var total = 0, done = 0;
+    var queue = [];
+    jobs.forEach(function (j) { for (var i = 0; i < j.plots.length; i += BATCH) queue.push({ from: j.from, plots: j.plots.slice(i, i + BATCH) }); total += j.plots.length; });
+    function save() {
+      if (!got || !staff()) return Promise.resolve();
+      doc.updated = Date.now(); doc.by = (window.currentUser || {}).name || '';
+      var clean = JSON.parse(JSON.stringify(doc));
+      return (DB.saveAsync ? DB.saveAsync(PREFIX + fid, clean) : Promise.resolve(DB.save(PREFIX + fid, clean))).catch(function () {});
+    }
+    function runBatch(b, retry) {
+      return fn({ from: b.from, to: to, plots: b.plots.map(function (p) {
+        return { id: p.id, rings: p.rings.map(function (r) { return r.map(function (q) { return [Number(q.lng), Number(q.lat)]; }); }) };
+      }) }).then(function (res) {
+        var out = (res && res.data && res.data.plots) || {};
+        b.plots.forEach(function (p) {
+          var r = out[String(p.id)];
+          if (r && r.err === 'quota') { retry.push({ from: b.from, p: p }); return; }
+          if (!r || r.err) { errs++; done++; return; }
+          var byD = {};
+          (doc.plots[p.id] || []).forEach(function (q) { byD[q.d] = q; });
+          (r.pts || []).forEach(function (q) { byD[q.d] = q; });
+          var keepFrom = addDays(to, -KEEP_DAYS);
+          doc.plots[p.id] = Object.keys(byD).sort().filter(function (d) { return d >= keepFrom; }).map(function (d) { return byD[d]; });
+          doc.fetched[p.id] = to; got = true; done++;
+        });
+        return save();
+      }, function (e) {
+        var c = String((e && (e.code || '')) + ' ' + (e && e.message || ''));
+        if (/resource-exhausted|429/i.test(c)) { b.plots.forEach(function (p) { retry.push({ from: b.from, p: p }); }); return; }
+        errs += b.plots.length; done += b.plots.length;
+        if (/failed-precondition|not-found|internal/i.test(c)) notSet = true;
+        if (/permission/i.test(c)) denied = true;
+      });
+    }
+    function round(q, n) {
+      var retry = [], chain = Promise.resolve();
+      q.forEach(function (b) {
+        chain = chain.then(function () { onProg(done + '/' + total); return runBatch(b, retry); });
+      });
+      return chain.then(function () {
+        if (!retry.length) return;
+        if (n >= RETRY_ROUNDS) { quota += retry.length; done += retry.length; return; }
+        // regroup what was refused by start date and go again after a minute
+        var by = {};
+        retry.forEach(function (x) { (by[x.from] = by[x.from] || []).push(x.p); });
+        var nq = [];
+        Object.keys(by).forEach(function (f) { for (var i = 0; i < by[f].length; i += BATCH) nq.push({ from: f, plots: by[f].slice(i, i + BATCH) }); });
+        var left = Math.round(RETRY_WAIT_MS / 1000), tick = setInterval(function () { left -= 5; onProg(done + '/' + total + ' · ' + tt('ממתין למגבלת הקצב', 'รอโควตาต่อนาที', 'انتظار حد المعدل') + ' ' + Math.max(0, left) + '″'); }, 5000);
+        onProg(done + '/' + total + ' · ' + tt('ממתין למגבלת הקצב', 'รอโควตาต่อนาที', 'انتظار حد المعدل') + ' ' + left + '″');
+        return wait(RETRY_WAIT_MS).then(function () { clearInterval(tick); return round(nq, n + 1); });
+      });
+    }
+    return DB.loadAsync(PREFIX + fid).then(function (d) { doc = norm(d); }, function () { doc = norm(null); })
+      .then(function () { return round(queue, 0); })
+      .then(function () { return { doc: doc, errs: errs, quota: quota, notSet: notSet, denied: denied, got: got, total: total }; });
+  }
+
   function refresh() {
     if (busy || !staff()) return;
     if (typeof firebase === 'undefined' || !firebase.app || !firebase.app().functions) { toast('❌ ' + tt('אין חיבור לשרת', 'ไม่มีการเชื่อมต่อ', 'لا اتصال')); return; }
-    var list = farmPlots(), to = today();
+    var all = farmPlots(), list = filtered(all), to = today();
     var groups = {};
     list.forEach(function (p) {
       // a plot with no readings yet starts from scratch, even if an earlier call came back empty
@@ -633,57 +728,28 @@ var Satellite = (function () {
       if (from >= to) return;
       (groups[from] = groups[from] || []).push(p);
     });
-    var jobs = [];
-    Object.keys(groups).forEach(function (from) {
-      var g = groups[from];
-      for (var i = 0; i < g.length; i += 30) jobs.push({ from: from, plots: g.slice(i, i + 30) });
-    });
+    var jobs = Object.keys(groups).map(function (from) { return { from: from, plots: groups[from] }; });
     if (!jobs.length) { toast('✅ ' + tt('הכל מעודכן', 'อัปเดตแล้ว', 'كل شيء محدّث')); return; }
-    busy = true; body();
-    var fn = firebase.app().functions('us-central1').httpsCallable('sentinelNdvi', { timeout: 125000 });
-    var errs = 0, quota = false, notSet = false;
-    var chain = Promise.resolve();
-    jobs.forEach(function (j) {
-      chain = chain.then(function () {
-        return fn({ from: j.from, to: to, plots: j.plots.map(function (p) {
-          return { id: p.id, rings: p.rings.map(function (r) { return r.map(function (q) { return [Number(q.lng), Number(q.lat)]; }); }) };
-        }) }).then(function (res) {
-          var out = (res && res.data && res.data.plots) || {};
-          j.plots.forEach(function (p) {
-            var r = out[String(p.id)];
-            if (!r || r.err) { errs++; if (r && r.err === 'quota') quota = true; return; }
-            var byD = {};
-            series(p.id).forEach(function (q) { byD[q.d] = q; });
-            (r.pts || []).forEach(function (q) { byD[q.d] = q; });
-            var keepFrom = addDays(to, -KEEP_DAYS);
-            D.plots[p.id] = Object.keys(byD).sort().filter(function (d) { return d >= keepFrom; }).map(function (d) { return byD[d]; });
-            D.fetched[p.id] = to;
-          });
-        }, function (e) {
-          errs += j.plots.length;
-          var c = String((e && (e.code || '')) + ' ' + (e && e.message || ''));
-          if (/failed-precondition|not-found|internal/i.test(c)) notSet = true;
-          if (/permission/i.test(c)) toast('❌ ' + tt('אין הרשאה', 'ไม่มีสิทธิ์', 'لا صلاحية'));
-        });
-      });
-    });
-    chain.then(function () {
-      busy = false;
-      D.updated = Date.now();
-      D.by = (window.currentUser || {}).name || '';
+    var fid = farmId;
+    busy = true; prog = ''; body();
+    pull(fid, jobs, function (t) { prog = t; var b = document.querySelector('#satRoot [data-a="refresh"]'); if (b) b.textContent = '⏳ ' + t; }).then(function (r) {
+      busy = false; prog = '';
+      if (fid !== farmId) return;
+      D = r.doc;
       // stale plots that were deleted from the farm drop out of the doc
-      var ids = {}; list.forEach(function (p) { ids[p.id] = 1; });
-      Object.keys(D.plots).forEach(function (k) { if (!ids[k]) { delete D.plots[k]; delete D.fetched[k]; } });
-      var got = list.some(function (p) { return series(p.id).length; });
-      (got ? persist() : Promise.resolve(true)).then(function () {
-        if (notSet && !got) toast('⚠️ ' + tt('שירות הלוויין עדיין לא הוגדר בשרת (מפתחות Copernicus)', 'ยังไม่ได้ตั้งค่าบริการดาวเทียม', 'خدمة القمر الصناعي غير مُعدّة بعد'));
-        else if (quota) toast('⚠️ ' + tt('נגמרה המכסה החודשית של Copernicus — חלק מהחלקות לא עודכנו', 'โควตาหมด', 'نفدت الحصة الشهرية'));
-        else if (errs) toast('⚠️ ' + errs + ' ' + tt('חלקות לא עודכנו', 'แปลงไม่ได้อัปเดต', 'قطع لم تُحدَّث'));
-        else toast('✅ ' + tt('עודכן מהלוויין', 'อัปเดตแล้ว', 'تم التحديث'));
+      var ids = {}; all.forEach(function (p) { ids[p.id] = 1; });
+      var stale = Object.keys(D.plots).filter(function (k) { return !ids[k]; });
+      stale.forEach(function (k) { delete D.plots[k]; delete D.fetched[k]; });
+      (stale.length ? persist() : Promise.resolve(true)).then(function () {
+        if (r.denied) toast('❌ ' + tt('אין הרשאה', 'ไม่มีสิทธิ์', 'لا صلاحية'));
+        else if (r.notSet && !r.got) toast('⚠️ ' + tt('שירות הלוויין עדיין לא הוגדר בשרת (מפתחות Copernicus)', 'ยังไม่ได้ตั้งค่าบริการดาวเทียม', 'خدمة القمر الصناعي غير مُعدّة بعد'));
+        else if (r.quota) toast('⚠️ ' + r.quota + ' ' + tt('חלקות לא עודכנו — Copernicus עדיין מגביל קריאות. מה שנמשך נשמר; לחצו שוב בעוד כמה דקות להשלים.', 'แปลงยังไม่อัปเดต ลองอีกครั้งภายหลัง', 'قطع لم تُحدَّث — حاول لاحقاً'));
+        else if (r.errs) toast('⚠️ ' + r.errs + ' ' + tt('חלקות לא עודכנו', 'แปลงไม่ได้อัปเดต', 'قطع لم تُحدَّث'));
+        else toast('✅ ' + tt('עודכן מהלוויין', 'อัปเดตแล้ว', 'تم التحديث') + ' (' + r.total + ')');
         if (ov.on) { delete imgDocs[farmId]; overlayOn(); }
         body();
       });
-    });
+    }, function () { busy = false; prog = ''; toast('❌ ' + tt('אין חיבור לשרת', 'ไม่มีการเชื่อมต่อ', 'لا اتصال')); body(); });
   }
 
   function ensureCss() {
@@ -860,5 +926,5 @@ var Satellite = (function () {
     }, function () { return null; });
   }
 
-  return { open: open, close: close, plotStatus: plotStatus };
+  return { open: open, close: close, plotStatus: plotStatus, pull: pull };
 })();
