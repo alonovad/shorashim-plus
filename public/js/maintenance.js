@@ -2256,9 +2256,9 @@ var Maintenance = (function() {
       var t = document.createElement('div'); t.innerHTML = p.illustration;
       [].forEach.call(t.children, function (c) { if (c.querySelector('svg')) d2.push(c.innerHTML); });
     }
-    function cell(inner, cap, span, img) {
+    function cell(inner, cap, span, img, h) {
       return '<div style="grid-column:span ' + (span || 1) + ';border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#fff;display:flex;flex-direction:column;">' +
-        '<div class="qf-in" style="height:58mm;display:flex;align-items:center;justify-content:center;' + (img ? '' : 'padding:4px;') + '">' + inner + '</div>' +
+        '<div class="qf-in" style="height:' + (h || 48) + 'mm;display:flex;align-items:center;justify-content:center;' + (img ? '' : 'padding:3px;') + '">' + inner + '</div>' +
         '<div style="font-size:.66rem;color:#5b7886;padding:2px 6px 3px;border-top:1px solid var(--line);background:#f7fbfd;">' + cap + '</div></div>';
     }
     function im(src) { return '<img src="' + src + '" style="display:block;width:100%;height:100%;object-fit:cover;">'; }
@@ -2268,10 +2268,11 @@ var Maintenance = (function() {
     var ph = quotePhotos(p)[0];
     if (ph) cells.push(cell(im(ph.url), esc(ph.caption || tt('תמונת המקום','รูปสถานที่','صورة الموقع')), 1, true));
     else if (x.area) cells.push(cell(im(x.area), tt('מיקום - מבט רחב','ตำแหน่ง - มุมกว้าง','الموقع - منظر واسع'), 1, true));
-    if (d2[0]) cells.push(cell(d2[0], tt('חתך','ภาพตัด','مقطع'), 2));
-    if (d2[1]) cells.push(cell(d2[1], tt('תוכנית','แปลน','مسقط'), 1));
-    if (x.site) cells.push(cell(im(x.site), tt('מיקום המבנה בשטח','ตำแหน่งในพื้นที่','موقع المبنى'), 1, true));
-    return '<style>.qf-in svg{width:100%!important;height:100%!important;max-height:56mm}</style>' +
+    // The section is 2.6:1 - it needs three columns to be legible. The plan
+    // view (frame lines only) stays in the build-plan drawings.
+    if (d2[0]) cells.push(cell(d2[0], tt('חתך','ภาพตัด','مقطع'), x.site ? 3 : 4, false, 44));
+    if (x.site) cells.push(cell(im(x.site), tt('מיקום המבנה בשטח','ตำแหน่งในพื้นที่','موقع المبنى'), 1, true, 44));
+    return '<style>.qf-in svg{width:100%!important;height:100%!important;max-height:47mm}</style>' +
       '<div class="section">🧊 ' + tt('איורים ומיקום','ภาพประกอบและตำแหน่ง','رسوم وموقع') + '</div>' +
       '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;break-inside:avoid;page-break-inside:avoid;margin-bottom:6px;">' + cells.join('') + '</div>' +
       '<div style="break-after:page;page-break-after:always;"></div>';
