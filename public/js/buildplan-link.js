@@ -533,7 +533,7 @@
     return BP.loadAll().then(function () {
       var p = BP.projById(id);
       if (!p) return null;
-      var r = { text: scopeText(p), iso: '', end: '' };
+      var r = { text: scopeText(p), iso: '', end: '', svg: illustrationFor(p) };
       if (!(o.images && BP.snap3d)) return r;
       // PNG stills of a full-width canvas run to a megabyte each; a JPEG of
       // the same drawing is a tenth of that and prints the same.
@@ -624,6 +624,16 @@
       var blind = pad ? pad.blind !== false : true;
       var rb = d.rebar || {};
       var lineNames = (d.colLines === 3) ? 'A, B, C' : 'A, B';
+      var truss = d.rafterType === 'truss', gD = BP.girderDepth(d), frm = g.frames * (g.slopes || 1);
+      var memName = truss ? BP.tt('אגדים', 'โครงถัก', 'جملونات') : BP.tt('קורות', 'คาน', 'روافد');
+      if (d.colExisting) {
+        // Roofing an existing frame: nothing is dug or poured. The work starts
+        // by measuring what stands, because the steel is cut to it.
+        st.push([BP.tt('מדידת העמודים הקיימים', 'วัดเสาเดิม', 'قياس الأعمدة القائمة'),
+          BP.tt('סימון צירים על ' + g.cols + ' העמודים הקיימים (' + BP.dsp(d.colProfile) + ') ומדידה: מרחקים ואלכסונים, אנכיות, ורום ראש כל עמוד מול רום התכנון. ' +
+             'בדיקת מצב העמודים והיסודות (חלודה, סדקים, עיגון). כל סטייה נכנסת למידות הייצור - לפני חיתוך.',
+             'วัดเสาเดิม ' + g.cols + ' ต้น ก่อนตัดเหล็ก', 'قياس ' + g.cols + ' أعمدة قائمة قبل القص')]);
+      } else {
       st.push([BP.tt('סימון גריד', 'ทำเครื่องหมายกริด', 'تخطيط الشبكة'),
         BP.tt('סימון ' + (d.colLines === 3 ? 3 : 2) + ' קווי עמודים (' + lineNames + ') ברוחב ' + BP.n1(d.span) + ' מ\' ו-' +
            g.frames + ' צירים לאורך במרווח ' + BP.n1(g.actualBay) + ' מ\' — ' + g.cols + ' נקודות. ' +
@@ -650,22 +660,43 @@
           BP.tt('בורגי עיגון בתבנית לפי פלטת הבסיס, לא לאחר היציקה. אשפרה 7 ימים לפני העמסת שלד.',
              'สมอก่อนเท', 'المراسي قبل الصب')]);
       }
-      st.push([BP.tt('הקמת עמודים וקורות', 'ตั้งเสาและคาน', 'نصب الأعمدة والروافد'),
-        BP.tt(g.cols + ' עמודים ' + BP.dsp(d.colProfile) + ' על הפלטות, פילוס ואיזון זמני. ' +
-           'קורות ' + BP.dsp(d.rafterProfile) + ' ' + (d.roofType === 'mono' ? 'בשיפוע חד-כיווני ' + BP.n1(d.pitch) + '\u00b0' : 'לרכס') +
-           (d.haunch ? ', חיזוקי פינה ' + BP.dsp(d.haunchProfile || d.rafterProfile) : '') + '. ' +
-           'לא לשחרר את הקשירות הזמניות לפני הייצוב.',
-           'ตั้งเสาและคาน', 'نصب الأعمدة والروافد')]);
+      }
+      if (truss || gD > 0) {
+        st.push([BP.tt('ייצור', 'ผลิต', 'التصنيع'),
+          BP.tt((truss ? frm + ' אגדים ' + BP.n1(g.rafterLen) + ' מ\' בעומק ' + BP.n1(d.trussDepth) + ' מ\' (חגורה עליונה ' + BP.dsp(d.rafterProfile) +
+                ', תחתונה ' + BP.dsp(d.trussBotProfile || d.rafterProfile) + ', ניצבים ואלכסונים ' + BP.dsp(d.trussWebProfile || d.trussBotProfile || d.rafterProfile) + ')' : '') +
+             (truss && gD > 0 ? ' ו-' : '') +
+             (gD > 0 ? '2 קורות אורך מסבכיות ' + BP.n1(d.length) + ' מ\' בעומק ' + BP.n1(gD) + ' מ\' (' + BP.dsp(d.girderProfile || d.rafterProfile) + ')' : '') +
+             '. ייצור על שולחן לפי פרט ' + (truss ? 'האגד' : 'קורת האורך') + ' ורשימת החיתוך; כל היחידות זהות - לבדוק את הראשונה מול המידות שנמדדו לפני ייצור השאר.',
+             'ผลิตโครงถักตามแบบ', 'تصنيع الجملونات حسب التفصيل')]);
+      }
+      st.push(d.colExisting
+        ? [BP.tt('הרמה והרכבה', 'ยกและประกอบ', 'الرفع والتركيب'),
+           BP.tt((gD > 0 ? 'הרכבת קורות האורך על העמודים הקיימים, ' : '') + 'הרמת ' + frm + ' ה' + memName + ' ' +
+              (d.roofType === 'mono' ? 'בשיפוע חד-כיווני ' + BP.n1(d.pitch) + '\u00b0' : 'לרכס') +
+              (d.haunch ? ', חיזוקי פינה ' + BP.dsp(d.haunchProfile || d.rafterProfile) : '') + '. ' +
+              'ריתוך/ברגים לעמודים הקיימים רק אחרי בדיקת פילוס. לא לשחרר את הקשירות הזמניות לפני הייצוב.',
+              'ยกและประกอบบนเสาเดิม', 'الرفع والتركيب على الأعمدة القائمة')]
+        : [BP.tt('הקמת עמודים ו' + memName, 'ตั้งเสาและโครงหลังคา', 'نصب الأعمدة والسقف'),
+           BP.tt(g.cols + ' עמודים ' + BP.dsp(d.colProfile) + ' על הפלטות, פילוס ואיזון זמני. ' +
+              (gD > 0 ? 'קורות אורך על העמודים, ' : '') + memName + ' ' + BP.dsp(d.rafterProfile) + ' ' +
+              (d.roofType === 'mono' ? 'בשיפוע חד-כיווני ' + BP.n1(d.pitch) + '\u00b0' : 'לרכס') +
+              (d.haunch ? ', חיזוקי פינה ' + BP.dsp(d.haunchProfile || d.rafterProfile) : '') + '. ' +
+              'לא לשחרר את הקשירות הזמניות לפני הייצוב.',
+              'ตั้งเสาและคาน', 'نصب الأعمدة والروافد')]);
       if (d.bracing) {
+        // An open shed has no walls to brace - the X goes in the roof only.
+        var where = d.wallMode === 'open' ? 'בגג, בשתי מפתחות הקצה' : 'בגג ובקירות של מפתחות הקצה';
         st.push([BP.tt('ייצוב', 'ค้ำยัน', 'التثبيت'),
           BP.tt(d.braceType === 'cable'
-            ? 'כבלי פלדה 8 מ"מ בצורת X בגג ובקירות של מפתחות הקצה, עם מותחן בכל כבל. למתוח בהדרגה ובאיזון — כבל אחד מתוח מדי מעקם את המסגרת.'
-            : 'אלכסוני ייצוב בשתי מפתחות הקצה, בגג ובקירות. לחזק סופית רק אחרי יישור השלד.',
+            ? 'כבלי פלדה בצורת X ' + where + ', עם מותחן בכל כבל. למתוח בהדרגה ובאיזון - כבל אחד מתוח מדי מעקם את המסגרת.'
+            : 'אלכסוני ייצוב ' + where + '. לחזק סופית רק אחרי יישור השלד.',
             'ติดค้ำยัน', 'تركيب التثبيت')]);
       }
-      st.push([BP.tt('מרישים ומסילות', 'แปและราง', 'المدادات'),
-        BP.tt(g.purlinRuns * 2 + ' שורות מרישים ' + BP.dsp(d.purlinProfile) + ' כל ' + BP.n1(d.purlinSp) + ' מ\'' +
-           (d.wallMode !== 'open' && d.wallClad !== 'none' ? ', מסילות קיר ' + BP.dsp(d.girtProfile) : '') + '. יישור סופי של השלד לפני החיפוי.',
+      var girts = d.wallMode !== 'open' && d.wallClad !== 'none';
+      st.push([girts ? BP.tt('מרישים ומסילות', 'แปและราง', 'المدادات') : BP.tt('מרישים', 'แป', 'المدادات'),
+        BP.tt(g.purlinRuns * (g.slopes || 1) + ' שורות מרישים ' + BP.dsp(d.purlinProfile) + ' כל ' + (Math.round((Number(d.purlinSp) || 0) * 100) / 100) + ' מ\'' +
+           (girts ? ', מסילות קיר ' + BP.dsp(d.girtProfile) : '') + '. יישור סופי של השלד לפני החיפוי.',
            'ติดแปและปรับ', 'تركيب المدادات والضبط')]);
       if (d.roofClad !== 'none') {
         st.push([BP.tt('חיפוי גג', 'มุงหลังคา', 'تغطية السقف'),

@@ -1169,6 +1169,11 @@
     var url = '';
     try {
       var m = BP.model3d(p);
+      // A free element added and never set up (no name, profile or material)
+      // carries no information - in a document it reads as junk on the site.
+      m.free = (m.free || []).filter(function (f) {
+        return f.name || f.profile || (f.material && f.material !== 'none');
+      });
       m.shadows = false; m.scaleRef = 'none'; m.lod = false;
       m.dims = false; m.callouts = false;
       var v = Shed3D.mount(host, m, {

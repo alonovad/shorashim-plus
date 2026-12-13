@@ -172,7 +172,7 @@
         parts.push('<rect x="' + (fx - fpw / 2) + '" y="' + fpy + '" width="' + fpw +
           '" height="' + fpd + '" fill="var(--text-muted,#888)" opacity=".35" ' +
           'stroke="var(--text-muted,#999)" stroke-width="1"/>');
-        if (typeof Rebar !== 'undefined') {
+        if (typeof Rebar !== 'undefined' && !d.colExisting) {
           parts.push(Rebar.overlay(d.rebar, { x: fx - fpw / 2, y: fpy, w: fpw, h: fpd },
             { color: '#c0392b', scale: s }));
         }
@@ -311,7 +311,7 @@
 
       // The cage, named where it is drawn. Without this the reader sees
       // red lines in a grey box and has to guess the bar schedule.
-      if (d.footings && typeof Rebar !== 'undefined' && d.rebar && d.rebar.show) {
+      if (d.footings && !d.colExisting && typeof Rebar !== 'undefined' && d.rebar && d.rebar.show) {
         parts.push(leader(eL.x, y0 + Math.max(4, d.slabTh * s) + Math.max(8, d.footD * s) * 0.5,
           x0 - 34, y0 - 8, 'l',
           [BP.tt('זיון יסוד', 'เหล็กเสริมฐาน', 'تسليح الأساس'), Rebar.cageLabel(d.rebar)]));

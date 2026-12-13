@@ -2252,8 +2252,9 @@ var Maintenance = (function() {
   // start on the second.
   function figSheet(p, x) {
     var cells = [], d2 = [];
-    if (p.illustration) {
-      var t = document.createElement('div'); t.innerHTML = p.illustration;
+    var ill = x.svg || p.illustration;      // the plan's drawing as it is now, not as it was when linked
+    if (ill) {
+      var t = document.createElement('div'); t.innerHTML = ill;
       [].forEach.call(t.children, function (c) { if (c.querySelector('svg')) d2.push(c.innerHTML); });
     }
     function cell(inner, cap, span, img, h) {
