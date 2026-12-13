@@ -481,6 +481,67 @@
     });
   }
 
+  // ── Quote scope ──
+  // The paragraph a client reads first: what is being built, on what, and
+  // with which members - written from the plan itself so it never drifts
+  // from the drawing. Plus two 3D stills (isometric, and a view along the
+  // building with the roof frames highlighted) for the quote.
+  function scopeText(p) {
+    var d = p.dims || {}, T = BP.tt, M = function (n) { return n ? BP.dsp(n) : ''; };
+    if (p.type !== 'shed' || p.hasStruct === false) {
+      return (p.name || BP.typeLabel(p.type)) + (p.client ? ' · ' + p.client : '');
+    }
+    var g = BP.geom(d), L = BP.n1(d.length), W = BP.n1(d.span), m = T('מ׳', 'ม.', 'م');
+    var area = Math.round((Number(d.length) || 0) * (Number(d.span) || 0));
+    var hLo = BP.n1(d.eaves), hHi = BP.n1(g.ridgeH);
+    var roof = g.mono ? T('גג חד־שיפועי', 'หลังคาลาดเดียว', 'سقف بميل واحد') : T('גג דו־שיפועי', 'หลังคาจั่ว', 'سقف جملوني');
+    var lines = [];
+    lines.push(T('הקמת קונסטרוקציית פלדה לקירוי סככה', 'งานโครงเหล็กหลังคาโรงเรือน', 'إنشاء هيكل فولاذي لسقف مظلة') +
+      ' ' + L + ' × ' + W + ' ' + m + ' (' + area + ' ' + T('מ"ר', 'ตร.ม.', 'م²') + '), ' + roof +
+      ' ' + T('בשיפוע', 'ลาด', 'بميل') + ' ' + BP.n1(d.pitch) + '°, ' + T('גובה', 'สูง', 'ارتفاع') + ' ' +
+      (hLo !== hHi ? hLo + '–' + hHi : hLo) + ' ' + m + (d.wallMode === 'open' ? ', ' + T('מבנה פתוח', 'โครงสร้างเปิด', 'مبنى مفتوح') : '') + '.');
+    lines.push(d.colExisting
+      ? T('המבנה נשען על', 'ตั้งบน', 'يرتكز الهيكل على') + ' ' + g.cols + ' ' + T('עמודים קיימים', 'เสาเดิม', 'أعمدة قائمة') + ' (' + M(d.colProfile) + '), ' +
+        T('בשתי שורות במרחק', 'สองแถว ห่าง', 'في صفين بمسافة') + ' ' + W + ' ' + m + ' - ' +
+        T('העמודים והיסודות אינם כלולים בהצעה.', 'ไม่รวมเสาและฐานราก', 'الأعمدة والأساسات غير مشمولة.')
+      : g.cols + ' ' + T('עמודים חדשים', 'เสาใหม่', 'أعمدة جديدة') + ' ' + M(d.colProfile) + (d.footings ? ' ' + T('על יסודות בטון', 'บนฐานคอนกรีต', 'على أساسات خرسانية') : '') + '.');
+    var frames = g.frames * (g.slopes || 1);
+    if (d.rafterType === 'truss') {
+      lines.push(T('מערכת הגג', 'ระบบหลังคา', 'نظام السقف') + ': ' + frames + ' ' +
+        T('מסבכים (אגדים) כל', 'โครงถัก ทุก', 'جملونات كل') + ' ' + BP.n1(g.actualBay) + ' ' + m + ', ' + T('עומק', 'ลึก', 'عمق') + ' ' + BP.n1(d.trussDepth) + ' ' + m +
+        ' - ' + T('חגורה עליונה', 'คอร์ดบน', 'وتر علوي') + ' ' + M(d.rafterProfile) +
+        ', ' + T('תחתונה', 'คอร์ดล่าง', 'سفلي') + ' ' + M(d.trussBotProfile || d.rafterProfile) +
+        ', ' + T('ניצבים ואלכסונים', 'ตั้งและทแยง', 'قوائم وأقطار') + ' ' + M(d.trussWebProfile || d.trussBotProfile || d.rafterProfile) + '.');
+    } else {
+      lines.push(T('מערכת הגג', 'ระบบหลังคา', 'نظام السقف') + ': ' + frames + ' ' + T('קורות גג', 'คาน', 'روافد') + ' ' + M(d.rafterProfile) +
+        ' ' + T('כל', 'ทุก', 'كل') + ' ' + BP.n1(g.actualBay) + ' ' + m + '.');
+    }
+    var extra = [];
+    if (BP.girderDepth(d) > 0) extra.push(T('קורות אורך מסבכיות לאורך שורות העמודים', 'คานโครงถักตามแนวเสา', 'عوارض شبكية على طول صفوف الأعمدة') + ' (' + M(d.girderProfile || d.rafterProfile) + ', ' + T('עומק', 'ลึก', 'عمق') + ' ' + BP.n1(BP.girderDepth(d)) + ' ' + m + ')');
+    if (d.haunch) extra.push(T('חיזוקי פינה', 'ค้ำมุม', 'دعامات ركن') + ' ' + M(d.haunchProfile || d.rafterProfile));
+    extra.push((g.purlinRuns * (g.slopes || 1)) + ' ' + T('שורות מרישים', 'แถวแป', 'صفوف مدادات') + ' ' + M(d.purlinProfile) + ' ' + T('במרווח', 'ระยะ', 'بمسافة') + ' ' + (Math.round((Number(d.purlinSp) || 0) * 100) / 100) + ' ' + m);
+    if (d.bracing) extra.push(d.braceType === 'cable' ? T('חיזוק רוח בכבלים', 'ค้ำลมด้วยสลิง', 'تدعيم رياح بكوابل') : T('חיזוקי רוח', 'ค้ำลม', 'تدعيمات رياح'));
+    if (d.gutter) extra.push(T('מרזב', 'รางน้ำ', 'مزراب'));
+    lines.push(extra.join('; ') + '.');
+    if (d.roofClad && d.roofClad !== 'none') lines.push(T('כיסוי גג', 'วัสดุมุงหลังคา', 'تغطية السقف') + ': ' + BP.dsp(d.roofClad) + '.');
+    var kg = BP.takeoffTotals(BP.takeoff(p)).kg;
+    if (kg > 0) lines.push(T('משקל פלדה משוער', 'น้ำหนักเหล็กโดยประมาณ', 'وزن الفولاذ التقريبي') + ': ' + (kg >= 1000 ? BP.n1(kg / 1000) + ' ' + T('טון', 'ตัน', 'طن') : Math.round(kg) + ' kg') + '.');
+    return lines.join('\n');
+  }
+  function quoteScope(id, o) {
+    o = o || {};
+    return BP.loadAll().then(function () {
+      var p = BP.projById(id);
+      if (!p) return null;
+      var r = { text: scopeText(p), iso: '', end: '' };
+      if (o.images && BP.snap3d) {
+        r.iso = BP.snap3d(p, { w: 1400, h: 820, cam: { yaw: -0.68, pitch: 0.42, zoom: 1.05, px: 0, py: 0 } });
+        if (p.dims && p.dims.rafterType === 'truss') r.end = BP.snap3d(p, { w: 1400, h: 700, sel: 'rafter', cam: { yaw: -1.25, pitch: 0.16, zoom: 1.15, px: 0, py: 0 } });
+      }
+      return r;
+    });
+  }
+
   function toOrder(id) {
     var p = BP.projById(id);
     if (!p) return;
@@ -976,6 +1037,7 @@
     toOrder: toOrder,
     listForImport: listForImport,
     exportForQuote: exportForQuote,
+    quoteScope: quoteScope,
     cutPieces: function (id) { return BP.loadAll().then(function () { var p = BP.projById(id); return p ? BP.cutPieces(p) : []; }); },
     saveNow: saveNow,
     takeoff: BP.takeoff,
