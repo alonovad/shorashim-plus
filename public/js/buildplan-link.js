@@ -534,11 +534,27 @@
       var p = BP.projById(id);
       if (!p) return null;
       var r = { text: scopeText(p), iso: '', end: '' };
-      if (o.images && BP.snap3d) {
-        r.iso = BP.snap3d(p, { w: 1400, h: 820, cam: { yaw: -0.68, pitch: 0.42, zoom: 1.05, px: 0, py: 0 } });
-        if (p.dims && p.dims.rafterType === 'truss') r.end = BP.snap3d(p, { w: 1400, h: 700, sel: 'rafter', cam: { yaw: -1.25, pitch: 0.16, zoom: 1.15, px: 0, py: 0 } });
+      if (!(o.images && BP.snap3d)) return r;
+      // PNG stills of a full-width canvas run to a megabyte each; a JPEG of
+      // the same drawing is a tenth of that and prints the same.
+      function jpg(url) {
+        return new Promise(function (res) {
+          if (!url) { res(''); return; }
+          var im = new Image();
+          im.onload = function () {
+            try {
+              var c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+              var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0);
+              res(c.toDataURL('image/jpeg', 0.86));
+            } catch (e) { res(url); }
+          };
+          im.onerror = function () { res(url); };
+          im.src = url;
+        });
       }
-      return r;
+      var iso = BP.snap3d(p, { w: 1400, h: 820, cam: { yaw: -0.68, pitch: 0.42, zoom: 1.05, px: 0, py: 0 } });
+      var end = (p.dims && p.dims.rafterType === 'truss') ? BP.snap3d(p, { w: 1400, h: 700, sel: 'rafter', cam: { yaw: -1.25, pitch: 0.16, zoom: 1.15, px: 0, py: 0 } }) : '';
+      return Promise.all([jpg(iso), jpg(end)]).then(function (a) { r.iso = a[0]; r.end = a[1]; return r; });
     });
   }
 

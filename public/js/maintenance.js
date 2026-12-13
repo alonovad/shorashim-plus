@@ -765,8 +765,7 @@ var Maintenance = (function() {
         '<div style="font-size:0.72rem;color:var(--text-muted, #888);margin-top:-6px;">' + tt('לשימוש פנימי.','ใช้ภายใน','للاستخدام الداخلي.') + '</div>' +
         '<div><label style="' + lblS + '">' + tt('פתיח להצעת המחיר','คำนำใบเสนอราคา','مقدمة عرض السعر') + '</label><textarea id="mpIntro" rows="3" placeholder="' + tt('כמה שורות שמסבירות ללקוח במה מדובר — היקף העבודה, מה כלול, מה לא.','อธิบายสั้นๆ ให้ลูกค้าทราบขอบเขตงาน','أسطر قليلة تشرح للعميل نطاق العمل.') + '" style="' + inputS + 'resize:vertical;">' + (p.quoteIntro || '') + '</textarea></div>' +
         '<div style="font-size:0.72rem;color:var(--text-muted, #888);margin-top:-6px;">' + tt('מודפס בראש ההצעה, מעל הטבלה.','พิมพ์ที่ด้านบนของใบเสนอราคา','يُطبع أعلى العرض فوق الجدول.') +
-          (p.buildProjectId ? ' ' + tt('ריק = נכתב אוטומטית מתוכנית הבנייה.','ว่าง = เขียนจากแผนก่อสร้างอัตโนมัติ','فارغ = يُكتب تلقائياً من خطة البناء.') +
-            ' <button type="button" onclick="Maintenance._introDraft(' + p.buildProjectId + ')" style="border:1px solid var(--border, #ccc);background:var(--surface, #fff);border-radius:8px;padding:2px 8px;font-family:inherit;font-size:0.72rem;cursor:pointer;">✨ ' + tt('נסח מתוכנית הבנייה','ร่างจากแผน','صِغ من الخطة') + '</button>' : '') + '</div>' +
+          (p.buildProjectId ? ' ' + tt('תיאור העבודה נכתב אוטומטית מתוכנית הבנייה; הפתיח מודפס מתחתיו כדגשים.','รายละเอียดงานเขียนจากแผนอัตโนมัติ คำนำพิมพ์ด้านล่าง','وصف العمل يُكتب تلقائياً من الخطة؛ المقدمة تُطبع تحته.') : '') + '</div>' +
         '<div style="display:flex;gap:8px;"><div style="flex:1;"><label style="' + lblS + '">' + tt('סטטוס','สถานะ','الحالة') + '</label><select id="mpStatus" style="' + inputS + '">' + sOpts + '</select></div>' +
         '<div style="flex:1;"><label style="' + lblS + '">' + tt('רווח % (בכיס)','กำไร %','ربح %') + '</label><input id="mpMarkup" type="number" value="' + (p.markup || 0) + '" min="0" max="95" style="' + inputS + '"></div></div>' +
         '<div style="font-size:0.72rem;color:var(--text-muted, #888);margin-top:-4px;">' + tt('אחוז מהמחיר ללקוח שנשאר כרווח. מגולם בתוך מחירי השורות — לא מופיע בהצעה.','เปอร์เซ็นต์กำไรจากราคาลูกค้า รวมอยู่ในราคาแล้ว','نسبة الربح من سعر العميل، مضمّنة في الأسعار.') + '</div>' +
@@ -2246,18 +2245,6 @@ var Maintenance = (function() {
     }, 100);
   }
 
-  // Fill the quote-intro box with the scope written from the build plan,
-  // for the user to adjust before saving.
-  function _introDraft(bid) {
-    if (typeof BuildPlan === 'undefined' || !BuildPlan.quoteScope) return;
-    BuildPlan.quoteScope(bid).then(function (x) {
-      var el = document.getElementById('mpIntro');
-      if (!x || !el) return;
-      if (el.value.trim() && !confirm(tt('להחליף את הפתיח הקיים?','แทนที่คำนำเดิม?','استبدال المقدمة الحالية؟'))) return;
-      el.value = x.text; el.rows = 7;
-    });
-  }
-
   function _quotePDF(pid) {
     loadProjects().then(function(projects) {
       var p = projects.find(function(x) { return x.id === pid; }); if (!p) return;
@@ -2342,11 +2329,14 @@ var Maintenance = (function() {
       var html = '<!DOCTYPE html><html dir="' + dirA + '" lang="' + lang + '"><head><meta charset="utf-8"><title>' + L.title + ' — ' + p.name + '</title><style>' + pdfCss + 'body{--accent:#1c8c7a;--accent-strong:#0d4f4a;--accent-soft:#e6f4f0}</style></head><body>' +
         '<div class="header"><img src="' + window.OGEN_LOGO + '" alt="OGEN" class="brandmark"><h1>🔧 ' + L.title + '</h1><div class="meta">' + p.name + (p.client ? ' · ' + L.forCust + ': ' + p.client : '') + ' · ' + today + '</div></div><div class="content">' +
         (function () {
-          // The intro the user wrote wins; otherwise the scope from the build
-          // plan; the internal description only for a job with neither.
-          var txt = p.quoteIntro || (x && x.text) || p.description || '';
-          return txt ? '<div class="section">📋 ' + tt('תיאור העבודה','รายละเอียดงาน','وصف العمل') + '</div>' +
-            '<div style="background:var(--accent-soft);border-inline-start:4px solid var(--accent);border-radius:10px;padding:12px 14px;margin-bottom:16px;font-size:.9rem;line-height:1.75;white-space:pre-line;color:#28444f;">' + esc(txt) + '</div>' : '';
+          // A job from a build plan: the scope written from the plan, then the
+          // intro the user typed as key points. Any other job: the intro, or
+          // the description when there is no intro.
+          var scope = x && x.text, txt = scope || p.quoteIntro || p.description || '', notes = scope ? (p.quoteIntro || '') : '';
+          var box = 'border-radius:10px;padding:12px 14px;margin-bottom:12px;font-size:.9rem;line-height:1.75;white-space:pre-line;color:#28444f;';
+          return (txt ? '<div class="section">📋 ' + tt('תיאור העבודה','รายละเอียดงาน','وصف العمل') + '</div>' +
+            '<div style="background:var(--accent-soft);border-inline-start:4px solid var(--accent);' + box + '">' + esc(txt) + '</div>' : '') +
+            (notes ? '<div style="background:#fff8e1;border-inline-start:4px solid #f9a825;' + box + '"><b>📌 ' + tt('דגשים','ข้อสำคัญ','ملاحظات') + ':</b> ' + esc(notes) + '</div>' : '');
         })() +
         (x && x.iso ? '<div class="section">🧊 ' + tt('הדמיית המבנה','ภาพจำลองโครงสร้าง','تصوّر المبنى') + '</div>' +
           '<div style="border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:10px;break-inside:avoid;"><img src="' + x.iso + '" style="display:block;width:100%;"></div>' +
@@ -2662,7 +2652,7 @@ var Maintenance = (function() {
     importFromBuild: importFromBuild, _doImport: _doImport,
     addShipment: addShipment, setStock: setStock,
     showHistory: showHistory,
-    _quotePDF: _quotePDF, _introDraft: _introDraft, _shipPDF: _shipPDF, _internalPDF: _internalPDF, _invoicesPDF: _invoicesPDF, _contractPDF: _contractPDF,
+    _quotePDF: _quotePDF, _shipPDF: _shipPDF, _internalPDF: _internalPDF, _invoicesPDF: _invoicesPDF, _contractPDF: _contractPDF,
     // grouping, non-hourly labour and illustration callouts
     _toggleSel: _toggleSel, _clearSel: _clearSel,
     _groupModal: _groupModal, _saveGroup: _saveGroup, _ungroup: _ungroup,
