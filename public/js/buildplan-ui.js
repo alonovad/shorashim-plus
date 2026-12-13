@@ -1068,6 +1068,62 @@
   // The living unit's 3D view stands on the same imagery (livingedit.js).
   BP.groundImage = groundImage;
 
+  // Location still for documents: satellite tiles around the footprint at
+  // zoom z, drawn at `scale` (2 = tiles upsampled for a closer crop), with
+  // the footprint outlined and, for wide views, a pin. Esri imagery needs
+  // its attribution on the image.
+  BP.siteImage = function siteImage(p, o) {
+    o = o || {};
+    if (!p || !p.footprint || p.footprint.length < 3) return Promise.resolve('');
+    var W = o.w || 700, H = o.h || 520, z = o.z || 18, sc = o.scale || 1;
+    var lat = 0, lng = 0;
+    p.footprint.forEach(function (pt) { lat += pt.lat; lng += pt.lng; });
+    lat /= p.footprint.length; lng /= p.footprint.length;
+    var cx = lon2x(lng, z), cy = lat2y(lat, z), T = 256 * sc;
+    var x0 = Math.floor(cx - W / 2 / T), x1 = Math.floor(cx + W / 2 / T);
+    var y0 = Math.floor(cy - H / 2 / T), y1 = Math.floor(cy + H / 2 / T);
+    var cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    var ctx = cv.getContext('2d');
+    ctx.fillStyle = '#d9d4c3'; ctx.fillRect(0, 0, W, H);
+    function px(la, lo) { return [(lon2x(lo, z) - cx) * T + W / 2, (lat2y(la, z) - cy) * T + H / 2]; }
+    var jobs = [];
+    for (var tx = x0; tx <= x1; tx++) for (var ty = y0; ty <= y1; ty++) (function (tx, ty) {
+      jobs.push(new Promise(function (res) {
+        var img = new Image(); img.crossOrigin = 'anonymous';
+        img.onload = function () { ctx.drawImage(img, (tx - cx) * T + W / 2, (ty - cy) * T + H / 2, T, T); res(true); };
+        img.onerror = function () { res(false); };
+        img.src = TILE_URL.replace('{z}', z).replace('{x}', tx).replace('{y}', ty);
+      }));
+    })(tx, ty);
+    return Promise.all(jobs).then(function (r) {
+      if (!r.filter(Boolean).length) return '';
+      ctx.beginPath();
+      p.footprint.forEach(function (pt, i) { var q = px(pt.lat, pt.lng); if (i) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); });
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(255,152,0,.28)'; ctx.fill();
+      ctx.lineWidth = Math.max(2, W / 260); ctx.strokeStyle = '#ff9800'; ctx.stroke();
+      if (o.pin) {
+        var c = px(lat, lng), R = W / 34;
+        ctx.beginPath(); ctx.arc(c[0], c[1] - R * 1.6, R, Math.PI * 0.8, Math.PI * 2.2); ctx.lineTo(c[0], c[1]); ctx.closePath();
+        ctx.fillStyle = '#e65100'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
+        ctx.beginPath(); ctx.arc(c[0], c[1] - R * 1.6, R * 0.38, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill();
+      }
+      // scale bar
+      var mpp = 156543.03392 * Math.cos(lat * Math.PI / 180) / Math.pow(2, z) / sc;
+      var nice = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000], bar = nice[0];
+      nice.forEach(function (n) { if (n / mpp <= W * 0.22) bar = n; });
+      var bw = bar / mpp, bx = 12, by = H - 14;
+      ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.fillRect(bx - 6, by - 20, bw + 12, 28);
+      ctx.fillStyle = '#222'; ctx.fillRect(bx, by - 2, bw, 4);
+      ctx.font = 'bold ' + Math.round(W / 50) + 'px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(bar >= 1000 ? (bar / 1000) + ' km' : bar + ' m', bx + bw / 2, by - 7);
+      ctx.font = Math.round(W / 64) + 'px sans-serif'; ctx.textAlign = 'right';
+      ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.fillRect(W - 150, H - 16, 150, 16);
+      ctx.fillStyle = '#333'; ctx.fillText('Imagery © Esri', W - 6, H - 4);
+      try { return cv.toDataURL('image/jpeg', 0.85); } catch (e) { return ''; }
+    }).catch(function () { return ''; });
+  };
+
   BP.model3d = function model3d(p) {
     var d = p.dims;
     return {
