@@ -554,7 +554,9 @@
       }
       // One 3D still, framed on the structure at the 2:1 of its box on the
       // quote. The maps are cropped to their boxes there, centred on the site.
-      var iso = BP.snap3d(p, { w: 1600, h: 800, fit: true, cam: { yaw: -0.68, pitch: 0.42, zoom: 1, px: 0, py: 0 } });
+      // From the front corner, a little lower than the editor's default: the
+      // building spreads across a 2:1 box instead of standing in its middle.
+      var iso = BP.snap3d(p, { w: 1600, h: 800, fit: true, cam: { yaw: -0.5, pitch: 0.32, zoom: 1, px: 0, py: 0 } });
       var site = BP.siteImage ? BP.siteImage(p, { z: 18, scale: 2, w: 800, h: 640 }) : Promise.resolve('');
       var area = BP.siteImage ? BP.siteImage(p, { z: 15, scale: 1, w: 800, h: 800, pin: true }) : Promise.resolve('');
       return Promise.all([jpg(iso), site, area]).then(function (a) {
