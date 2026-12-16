@@ -7,6 +7,22 @@ var Maintenance = (function() {
 
   // Brand logo (OGEN) — shared data URI; used across maintenance UI + report PDFs
   window.OGEN_LOGO = 'data:image/png;base64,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';
+  // Shorashim Plus: the app's own triangle mark with its three cuts, and the
+  // name beside it - the same mark as the app header, as an image a quote can carry.
+  window.SHORASHIM_LOGO = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100" viewBox="0 0 300 100" style="direction:ltr">' +
+    '<defs><linearGradient id="a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#12401f"/><stop offset=".3" stop-color="#2c6e2a"/><stop offset="1" stop-color="#b5dc55"/></linearGradient>' +
+    '<linearGradient id="b" x1=".22" y1="0" x2=".9" y2="1"><stop offset="0" stop-color="#1d5a2c"/><stop offset=".5" stop-color="#5e9c35"/><stop offset="1" stop-color="#cfe97a"/></linearGradient></defs>' +
+    '<g transform="translate(182 0)"><path fill="url(#a)" d="M56 6 L117.4 94 L30.9 94 L68.3 34.6 L27.7 94 L21.2 94 L63.7 26.5 L18 94 L11 94 L57.7 19.9 L7.8 94 L0.6 94 Z"/>' +
+    '<path fill="url(#b)" d="M72 28.8 L117.4 94 L30.9 94 Z"/></g>' +
+    '<text x="172" y="60" text-anchor="end" font-family="Segoe UI,Arial,sans-serif" font-size="40" font-weight="800" fill="#1d5a2c">שורשים פלוס</text>' +
+    '<text x="172" y="88" text-anchor="end" font-family="Segoe UI,Arial,sans-serif" font-size="17" letter-spacing="3" fill="#5e9c35">ROOTS PLUS</text></svg>');
+  // Which company a job's quote goes out under. Unset is OGEN, as before.
+  function quoteBrand(p) {
+    return (p && p.brand === 'shorashim')
+      ? { logo: window.SHORASHIM_LOGO, alt: 'Shorashim Plus', name: tt('שורשים פלוס','ชอราชิม พลัส','شوراشيم بلس'), mark: '🌿' }
+      : { logo: window.OGEN_LOGO, alt: 'OGEN', name: tt('עוגן','โอเกน','عوغن'), mark: '⚓' };
+  }
 
   var UNITS = ["יח'", "מ'", 'מ"ר', 'מ"ק', 'ק"ג', 'טון', 'ליטר', 'שק', 'אריזה', 'קרטון', 'משטח', 'צינור', 'גליל'];
   var STATUSES = [
@@ -766,6 +782,9 @@ var Maintenance = (function() {
         '<div><label style="' + lblS + '">' + tt('פתיח להצעת המחיר','คำนำใบเสนอราคา','مقدمة عرض السعر') + '</label><textarea id="mpIntro" rows="3" placeholder="' + tt('כמה שורות שמסבירות ללקוח במה מדובר — היקף העבודה, מה כלול, מה לא.','อธิบายสั้นๆ ให้ลูกค้าทราบขอบเขตงาน','أسطر قليلة تشرح للعميل نطاق العمل.') + '" style="' + inputS + 'resize:vertical;">' + (p.quoteIntro || '') + '</textarea></div>' +
         '<div style="font-size:0.72rem;color:var(--text-muted, #888);margin-top:-6px;">' + tt('מודפס בראש ההצעה, מעל הטבלה.','พิมพ์ที่ด้านบนของใบเสนอราคา','يُطبع أعلى العرض فوق الجدول.') +
           (p.buildProjectId ? ' ' + tt('תיאור העבודה נכתב אוטומטית מתוכנית הבנייה; הפתיח מודפס מתחתיו כדגשים.','รายละเอียดงานเขียนจากแผนอัตโนมัติ คำนำพิมพ์ด้านล่าง','وصف العمل يُكتب تلقائياً من الخطة؛ المقدمة تُطبع تحته.') : '') + '</div>' +
+        '<div><label style="' + lblS + '">' + tt('הצעת המחיר יוצאת בשם','ใบเสนอราคาในนาม','عرض السعر باسم') + '</label><select id="mpBrand" style="' + inputS + '">' +
+          '<option value="ogen"' + (p.brand !== 'shorashim' ? ' selected' : '') + '>⚓ ' + tt('עוגן','โอเกน','عوغن') + ' (OGEN)</option>' +
+          '<option value="shorashim"' + (p.brand === 'shorashim' ? ' selected' : '') + '>🌿 ' + tt('שורשים פלוס','ชอราชิม พลัส','شوراشيم بلس') + '</option></select></div>' +
         '<div style="display:flex;gap:8px;"><div style="flex:1;"><label style="' + lblS + '">' + tt('סטטוס','สถานะ','الحالة') + '</label><select id="mpStatus" style="' + inputS + '">' + sOpts + '</select></div>' +
         '<div style="flex:1;"><label style="' + lblS + '">' + tt('רווח % (בכיס)','กำไร %','ربح %') + '</label><input id="mpMarkup" type="number" value="' + (p.markup || 0) + '" min="0" max="95" style="' + inputS + '"></div></div>' +
         '<div style="font-size:0.72rem;color:var(--text-muted, #888);margin-top:-4px;">' + tt('אחוז מהמחיר ללקוח שנשאר כרווח. מגולם בתוך מחירי השורות — לא מופיע בהצעה.','เปอร์เซ็นต์กำไรจากราคาลูกค้า รวมอยู่ในราคาแล้ว','نسبة الربح من سعر العميل، مضمّنة في الأسعار.') + '</div>' +
@@ -787,6 +806,7 @@ var Maintenance = (function() {
       p.name = name; p.client = document.getElementById('mpClient').value.trim();
       p.description = document.getElementById('mpDesc').value.trim(); p.status = document.getElementById('mpStatus').value;
       p.quoteIntro = document.getElementById('mpIntro').value.trim();
+      p.brand = (document.getElementById('mpBrand') || {}).value === 'shorashim' ? 'shorashim' : 'ogen';
       p.markup = parseFloat(document.getElementById('mpMarkup').value) || 0; p.includeVat = document.getElementById('mpVat').checked;
       p.updated = Date.now(); saveProjects(projects); _audit(eid ? 'edit' : 'create', p.id, { after: { name: p.name, client: p.client, status: p.status }, reason: 'project · ' + (p.name || '') });
       if (typeof showToast === 'function') showToast(tt('✅ נשמר','✅ บันทึกแล้ว','✅ تم الحفظ')); showDetail(p.id);
@@ -2101,6 +2121,7 @@ var Maintenance = (function() {
       h += '<div style="border:1px solid var(--border, #ddd);border-radius:10px;overflow:hidden;background:#fff;">' +
         '<img src="' + esc(x.url) + '" alt="" loading="lazy" onclick="Maintenance._photoView(' + pid + ",'" + x.id + '\')" style="display:block;width:100%;height:110px;object-fit:cover;cursor:zoom-in;">' +
         '<div style="padding:6px 8px;font-size:.76rem;">' +
+          (x.kind === 'illustration' ? '<div style="color:#1f3a5f;font-weight:700;font-size:.7rem;">🧊 ' + tt('איור מתוכנית הבנייה', 'ภาพจากแผนก่อสร้าง', 'رسم من خطة البناء') + '</div>' : '') +
           '<div style="min-height:1.2em;white-space:pre-line;">' + (x.caption ? esc(x.caption) : '<span style="color:#aaa;">' + tt('ללא הסבר', 'ไม่มีคำอธิบาย', 'بلا شرح') + '</span>') + '</div>' +
           '<div style="color:#1c8c7a;margin-top:3px;">' + (on.length ? '📄 ' + esc(on.join(' · ')) : '<span style="color:#aaa;">' + tt('לא מופיעה במסמכים', 'ไม่อยู่ในเอกสาร', 'ليست في المستندات') + '</span>') + '</div>' +
           (mine ? '<div style="display:flex;gap:6px;margin-top:4px;"><button onclick="Maintenance._photoEdit(' + pid + ",'" + x.id + '\')" style="border:none;background:none;cursor:pointer;font-size:.9rem;" title="' + esc(tt('עריכה', 'แก้ไข', 'تعديل')) + '">✏️</button>' +
@@ -2152,6 +2173,32 @@ var Maintenance = (function() {
       })();
     };
     inp.click();
+  }
+  // A picture handed over in code - a 3D view from the build plan, a file
+  // picked there - goes the same way as one picked here: compressed, into
+  // Storage under the job, onto p.photos with the same stamp. Marked for the
+  // quote unless told otherwise. kind 'illustration' tells the quote that it
+  // is a drawing of the work, not a photo of the site.
+  function addPhotoBlob(pid, blob, meta) {
+    meta = meta || {};
+    if (typeof firebase === 'undefined' || !firebase.storage) return Promise.reject(new Error('storage'));
+    var id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    var path = 'maint-photos/' + pid + '/' + id + '.jpg';
+    return _photoCompress(blob).then(function (b) {
+      var ref = firebase.storage().ref(path);
+      var uid = (firebase.auth().currentUser || {}).uid || '';
+      return ref.put(b, { contentType: 'image/jpeg', customMetadata: { uid: uid, project: String(pid) } }).then(function () { return ref.getDownloadURL(); });
+    }).then(function (url) {
+      var x = _stamp({ id: id, path: path, url: url, caption: meta.caption || '', kind: meta.kind === 'illustration' ? 'illustration' : 'photo',
+                       docs: { quote: meta.quote !== false, contract: !!meta.contract, internal: meta.internal !== false }, at: Date.now() });
+      return loadProjects().then(function (ps) {
+        var p = ps.find(function (q) { return q.id === pid; });
+        if (!p) throw new Error('job ' + pid);
+        p.photos = (p.photos || []).concat([x]); p.updated = Date.now();
+        if (!saveProjects(ps)) throw new Error('save');
+        return x;
+      });
+    });
   }
   function _photoFind(ps, pid, id) { var p = ps.find(function (x) { return x.id === pid; }); return p ? { p: p, x: (p.photos || []).find(function (y) { return y.id === id; }) } : {}; }
   function _photoEdit(pid, id) {
@@ -2208,7 +2255,7 @@ var Maintenance = (function() {
   // Photos chosen for one document, two to a row, each with its explanation
   function quotePhotos(p) { return (p.photos || []).filter(function (x) { return x.docs && x.docs.quote && x.url; }); }
   function photosPdf(p, doc, skip) {
-    var ph = (p.photos || []).filter(function (x) { return x.docs && x.docs[doc] && x.url; }).slice(skip || 0);
+    var ph = (p.photos || []).filter(function (x) { return x.docs && x.docs[doc] && x.url && !(skip && skip[x.id]); });
     if (!ph.length) return '';
     return '<div class="section">📷 ' + tt('תמונות', 'รูปภาพ', 'صور') + '</div>' +
       '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;">' + ph.map(function (x, i) {
@@ -2246,36 +2293,76 @@ var Maintenance = (function() {
     }, 100);
   }
 
-  // Page 1 of a quote from a build plan: every picture in one compact sheet
-  // - 3D, the view along the building, section, plan and the site on the
-  // satellite - so the whole story reads on the first page and the prices
-  // start on the second.
+  // Page 1 of a quote from a build plan: every picture in one sheet, so the
+  // whole story reads on the first page and the prices start on the second.
+  //   row 1: the main picture (an illustration sent from the build plan, else
+  //          the 3D still) | the site as it is today (a photo, else the map)
+  //   row 2: the section | the footprint on the satellite
+  // Every box takes the proportions of what is in it - the 3D still is
+  // rendered at 2:1, the section is cropped to its own drawing - so nothing
+  // is cut and nothing floats in white space, on paper or on a wide screen.
+  // Photos and maps fill their box, centred.
+  function fitSvg(markup) {
+    var out = { html: markup, ar: 2.6 };
+    var box = document.createElement('div');
+    box.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px;visibility:hidden;';
+    box.innerHTML = markup; document.body.appendChild(box);
+    try {
+      var svg = box.querySelector('svg'), bb = svg && svg.getBBox();
+      if (bb && bb.width > 10 && bb.height > 10) {
+        var pad = Math.max(bb.width, bb.height) * 0.025;
+        svg.setAttribute('viewBox', [bb.x - pad, bb.y - pad, bb.width + 2 * pad, bb.height + 2 * pad].join(' '));
+        svg.removeAttribute('width'); svg.removeAttribute('height');
+        out.ar = (bb.width + 2 * pad) / (bb.height + 2 * pad);
+        out.html = box.innerHTML;
+      }
+    } catch (e) { /* keep the drawing as it came */ }
+    box.remove();
+    return out;
+  }
   function figSheet(p, x) {
-    var cells = [], d2 = [];
-    var ill = x.svg || p.illustration;      // the plan's drawing as it is now, not as it was when linked
-    if (ill) {
-      var t = document.createElement('div'); t.innerHTML = ill;
+    var used = x.used = {};
+    var qp = quotePhotos(p);
+    var ill = qp.filter(function (y) { return y.kind === 'illustration'; })[0];
+    var photo = qp.filter(function (y) { return y.kind !== 'illustration'; })[0];
+    var d2 = [], drw = x.svg || p.illustration;      // the plan's drawing as it is now
+    if (drw) {
+      var t = document.createElement('div'); t.innerHTML = drw;
       [].forEach.call(t.children, function (c) { if (c.querySelector('svg')) d2.push(c.innerHTML); });
     }
-    function cell(inner, cap, span, img, h) {
-      return '<div style="grid-column:span ' + (span || 1) + ';border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#fff;display:flex;flex-direction:column;">' +
-        '<div class="qf-in" style="height:' + (h || 48) + 'mm;display:flex;align-items:center;justify-content:center;' + (img ? '' : 'padding:3px;') + '">' + inner + '</div>' +
-        '<div style="font-size:.66rem;color:#5b7886;padding:2px 6px 3px;border-top:1px solid var(--line);background:#f7fbfd;">' + cap + '</div></div>';
+    function cap(txt) { return txt ? '<span class="qf-cap">' + txt + '</span>' : ''; }
+    function img(src, contain, pos) {
+      return '<img src="' + src + '" alt="" style="object-fit:' + (contain ? 'contain' : 'cover') + ';' + (pos ? 'object-position:' + pos + ';' : '') + '">';
     }
-    function im(src) { return '<img src="' + src + '" style="display:block;width:100%;height:100%;object-fit:cover;">'; }
-    if (x.iso) cells.push(cell(im(x.iso), tt('הדמיה תלת־ממדית','ภาพ 3 มิติ','تصوّر ثلاثي الأبعاد'), 2, true));
-    if (x.end) cells.push(cell(im(x.end), tt('מבט לאורך המבנה - המסבכים מודגשים','มองตามแนวอาคาร','منظر على طول المبنى'), 1, true));
-    // A site photo tagged for the quote beats the wide map: it shows the place as it is.
-    var ph = quotePhotos(p)[0];
-    if (ph) cells.push(cell(im(ph.url), esc(ph.caption || tt('תמונת המקום','รูปสถานที่','صورة الموقع')), 1, true));
-    else if (x.area) cells.push(cell(im(x.area), tt('מיקום - מבט רחב','ตำแหน่ง - มุมกว้าง','الموقع - منظر واسع'), 1, true));
-    // The section is 2.6:1 - it needs three columns to be legible. The plan
-    // view (frame lines only) stays in the build-plan drawings.
-    if (d2[0]) cells.push(cell(d2[0], tt('חתך','ภาพตัด','مقطع'), x.site ? 3 : 4, false, 44));
-    if (x.site) cells.push(cell(im(x.site), tt('מיקום המבנה בשטח','ตำแหน่งในพื้นที่','موقع المبنى'), 1, true, 44));
-    return '<style>.qf-in svg{width:100%!important;height:100%!important;max-height:47mm}</style>' +
-      '<div class="section">🧊 ' + tt('איורים ומיקום','ภาพประกอบและตำแหน่ง','رسوم وموقع') + '</div>' +
-      '<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;break-inside:avoid;page-break-inside:avoid;margin-bottom:6px;">' + cells.join('') + '</div>' +
+    var cells = [];
+    // row 1
+    var main = ill ? ill.url : x.iso;
+    if (ill) used[ill.id] = 1;
+    if (main) cells.push('<div class="qf" style="grid-column:span ' + ((photo || x.area) ? 2 : 3) + ';aspect-ratio:2/1;">' +
+      img(main, true) + cap(ill ? esc(ill.caption || tt('הדמיה','ภาพจำลอง','تصوّر')) : tt('הדמיה תלת־ממדית','ภาพ 3 มิติ','تصوّر ثلاثي الأبعاد')) + '</div>');
+    if (photo) {
+      used[photo.id] = 1;
+      cells.push('<div class="qf">' + img(photo.url, false, '50% 42%') + cap(esc(photo.caption || tt('המצב הקיים בשטח','สภาพปัจจุบัน','الوضع القائم'))) + '</div>');
+    } else if (x.area) {
+      cells.push('<div class="qf">' + img(x.area) + cap(tt('מיקום - מבט רחב','ตำแหน่ง - มุมกว้าง','الموقع - منظر واسع')) + '</div>');
+    }
+    // row 2
+    if (d2[0]) {
+      var sv = fitSvg(d2[0]), ar = Math.min(3.4, Math.max(1.7, sv.ar));
+      cells.push('<div class="qf qf-svg" style="grid-column:span ' + (x.site ? 2 : 3) + ';aspect-ratio:' + ar.toFixed(3) + ';">' +
+        sv.html + cap(tt('חתך','ภาพตัด','مقطع')) + '</div>');
+    }
+    if (x.site) cells.push('<div class="qf">' + img(x.site) + cap(tt('מיקום המבנה','ตำแหน่ง','موقع المبنى')) + '</div>');
+    return '<style>' +
+        '.qf-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:6px;break-inside:avoid;page-break-inside:avoid;}' +
+        '.qf{position:relative;min-height:30mm;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#f4f6f4;}' +
+        '.qf>img{position:absolute;inset:0;width:100%;height:100%;display:block;}' +
+        '.qf-svg{background:#fff;}' +
+        '.qf-svg svg{position:absolute;inset:4px;width:calc(100% - 8px)!important;height:calc(100% - 8px)!important;}' +
+        '.qf-cap{position:absolute;bottom:4px;inset-inline-end:4px;font-size:.62rem;line-height:1.3;color:#33505d;background:rgba(255,255,255,.88);' +
+          'border:1px solid rgba(0,0,0,.06);border-radius:6px;padding:1px 6px;-webkit-print-color-adjust:exact;print-color-adjust:exact;}' +
+      '</style>' +
+      '<div class="qf-grid">' + cells.join('') + '</div>' +
       '<div style="break-after:page;page-break-after:always;"></div>';
   }
 
@@ -2322,7 +2409,7 @@ var Maintenance = (function() {
                        'العرض ساري لمدة 30 يوماً. الأسعار لا تشمل تغييرات لم يُتفق عليها مسبقاً.'),
         grouped:    tt('עבודות ופריטים','งานและรายการ','أعمال وبنود'),
         totGrouped: tt('סה"כ','รวม','المجموع'),
-        brand:      tt('שורשים פלוס','ชอราชิม พลัส','شوراشيم بلس')
+        brand:      quoteBrand(p).name
       };
       // The client sees ONE price per line — cost with the margin already
       // inside it. The margin is a business decision, not a line item, and
@@ -2361,7 +2448,7 @@ var Maintenance = (function() {
           '</tbody><tfoot><tr><td colspan="' + (cols - 1) + '">' + footLabel + '</td><td>₪' + fmt(footVal) + '</td></tr></tfoot></table>';
       }
       var html = '<!DOCTYPE html><html dir="' + dirA + '" lang="' + lang + '"><head><meta charset="utf-8"><title>' + L.title + ' — ' + p.name + '</title><style>' + pdfCss + 'body{--accent:#1c8c7a;--accent-strong:#0d4f4a;--accent-soft:#e6f4f0}</style></head><body>' +
-        '<div class="header"><img src="' + window.OGEN_LOGO + '" alt="OGEN" class="brandmark"><h1>🔧 ' + L.title + '</h1><div class="meta">' + p.name + (p.client ? ' · ' + L.forCust + ': ' + p.client : '') + ' · ' + today + '</div></div><div class="content">' +
+        '<div class="header"><img src="' + quoteBrand(p).logo + '" alt="' + quoteBrand(p).alt + '" class="brandmark"><h1>🔧 ' + L.title + '</h1><div class="meta">' + p.name + (p.client ? ' · ' + L.forCust + ': ' + p.client : '') + ' · ' + today + '</div></div><div class="content">' +
         (function () {
           // A job from a build plan: the scope written from the plan, then the
           // intro the user typed as key points. Any other job: the intro, or
@@ -2373,7 +2460,7 @@ var Maintenance = (function() {
             (notes ? '<div style="background:#fff8e1;border-inline-start:4px solid #f9a825;' + box + '"><b>📌 ' + tt('דגשים','ข้อสำคัญ','ملاحظات') + ':</b> ' + esc(notes) + '</div>' : '');
         })() +
         (x && (x.iso || x.site) ? figSheet(p, x) : illustrationBlock(p)) +
-        photosPdf(p, 'quote', x && (x.iso || x.site) ? 1 : 0) +
+        photosPdf(p, 'quote', x && x.used) +
         sectionTable(L.materials, '📦', matR, matRate, L.item, L.totMat, tot.materialsTotal) +
         sectionTable(L.labor, '👷', labR, labRate, L.desc, L.totLab, tot.laborTotal) +
         sectionTable(L.grouped, '🧩', mixR, false, L.desc, L.totGrouped, tot.groupsTotal) +
@@ -2385,7 +2472,7 @@ var Maintenance = (function() {
           (p.includeVat ? '<div class="sr"><span>' + L.vat + '</span><span>₪' + fmt(tot.vat) + '</span></div>' : '') +
           '<div class="sr st"><span>' + L.grandTot + '</span><span>₪' + fmt(tot.total) + '</span></div></div>' +
         '<div style="font-size:.82rem;color:var(--text-muted, #666);margin-top:16px;"><strong>' + L.terms + ':</strong> ' + L.validity + '</div>' +
-        '</div><div class="footer"><span style="color:#2d6a4f;font-weight:700;">🌿 ' + L.brand + '</span> · ' + L.title + ' · ' + today + '</div></body></html>';
+        '</div><div class="footer"><span style="color:#2d6a4f;font-weight:700;">' + quoteBrand(p).mark + ' ' + L.brand + '</span> · ' + L.title + ' · ' + today + '</div></body></html>';
       _downloadPDF(html, 'quote-' + p.name.replace(/\s+/g, '-') + '-' + new Date().toISOString().slice(0,10) + '.pdf');
       showToast(tt('📄 הצעת מחיר הורדה','📄 ดาวน์โหลดใบเสนอราคาแล้ว','📄 تم تنزيل عرض السعر'));
     }
@@ -2667,7 +2754,7 @@ var Maintenance = (function() {
     showProjectsList: showProjectsList, showDetail: showDetail, showNewProject: showNewProject,
     showDashboard: showDashboard, _filterList: _filterList,
     _saveProject: _saveProject,
-    _photoAdd: _photoAdd, _photoEdit: _photoEdit, _photoDel: _photoDel, _photoView: _photoView,
+    _photoAdd: _photoAdd, _photoEdit: _photoEdit, _photoDel: _photoDel, _photoView: _photoView, addPhotoBlob: addPhotoBlob,
     _addMat: _addMat, _saveMat: _saveMat, _editMat: _editMat, _delMat: _delMat,
     _addLab: _addLab, _saveLab: _saveLab, _editLab: _editLab, _delLab: _delLab,
     _addShip: _addShip, _saveShip: _saveShip, _delShip: _delShip, _delProj: _delProj,

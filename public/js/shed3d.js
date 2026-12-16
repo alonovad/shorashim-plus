@@ -1876,6 +1876,23 @@ var Shed3D = (function () {
                  axisLock: axisLock };
       },
       snapshot: function () { return cv.toDataURL('image/png'); },
+      // Where the structure landed on the last paint, in canvas pixels, with
+      // the ground and the slab left out - so a still for a document can be
+      // framed on the building itself instead of on a guess.
+      bounds: function () {
+        var b = null;
+        for (var i = 0; i < lastPolys.length; i++) {
+          var it = lastPolys[i], g = it.fc.group;
+          if (g === 'ground' || g === 'slab' || !it.bb) continue;
+          if (!b) b = it.bb.slice();
+          else { b[0] = Math.min(b[0], it.bb[0]); b[1] = Math.min(b[1], it.bb[1]); b[2] = Math.max(b[2], it.bb[2]); b[3] = Math.max(b[3], it.bb[3]); }
+        }
+        if (!b) return null;
+        var r = host.getBoundingClientRect(), kx = cv.width / Math.max(1, r.width), ky = cv.height / Math.max(1, r.height);
+        return { x0: Math.max(0, b[0] * kx), y0: Math.max(0, b[1] * ky),
+                 x1: Math.min(cv.width, b[2] * kx), y1: Math.min(cv.height, b[3] * ky) };
+      },
+      canvas: function () { return cv; },
       redraw: draw,
       destroy: function () {
         if (ro) ro.disconnect();

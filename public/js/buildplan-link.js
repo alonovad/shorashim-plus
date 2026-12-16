@@ -533,7 +533,7 @@
     return BP.loadAll().then(function () {
       var p = BP.projById(id);
       if (!p) return null;
-      var r = { text: scopeText(p), iso: '', end: '', svg: illustrationFor(p) };
+      var r = { text: scopeText(p), iso: '', svg: illustrationFor(p) };
       if (!(o.images && BP.snap3d)) return r;
       // PNG stills of a full-width canvas run to a megabyte each; a JPEG of
       // the same drawing is a tenth of that and prints the same.
@@ -552,12 +552,13 @@
           im.src = url;
         });
       }
-      var iso = BP.snap3d(p, { w: 1200, h: 820, cam: { yaw: -0.68, pitch: 0.42, zoom: 1.3, px: 0, py: 0 } });
-      var end = (p.dims && p.dims.rafterType === 'truss') ? BP.snap3d(p, { w: 1000, h: 820, sel: 'rafter', cam: { yaw: -1.25, pitch: 0.16, zoom: 1.45, px: 0, py: 0 } }) : '';
-      var site = BP.siteImage ? BP.siteImage(p, { z: 18, scale: 2, w: 700, h: 520 }) : Promise.resolve('');
-      var area = BP.siteImage ? BP.siteImage(p, { z: 15, scale: 1, w: 700, h: 520, pin: true }) : Promise.resolve('');
-      return Promise.all([jpg(iso), jpg(end), site, area]).then(function (a) {
-        r.iso = a[0]; r.end = a[1]; r.site = a[2]; r.area = a[3]; return r;
+      // One 3D still, framed on the structure at the 2:1 of its box on the
+      // quote. The maps are cropped to their boxes there, centred on the site.
+      var iso = BP.snap3d(p, { w: 1600, h: 800, fit: true, cam: { yaw: -0.68, pitch: 0.42, zoom: 1, px: 0, py: 0 } });
+      var site = BP.siteImage ? BP.siteImage(p, { z: 18, scale: 2, w: 800, h: 640 }) : Promise.resolve('');
+      var area = BP.siteImage ? BP.siteImage(p, { z: 15, scale: 1, w: 800, h: 800, pin: true }) : Promise.resolve('');
+      return Promise.all([jpg(iso), site, area]).then(function (a) {
+        r.iso = a[0]; r.site = a[1]; r.area = a[2]; return r;
       });
     });
   }
@@ -1090,6 +1091,8 @@
     listForImport: listForImport,
     exportForQuote: exportForQuote,
     quoteScope: quoteScope,
+    viewToQuote: BP.viewToQuote,
+    fileToQuote: BP.fileToQuote,
     cutPieces: function (id) { return BP.loadAll().then(function () { var p = BP.projById(id); return p ? BP.cutPieces(p) : []; }); },
     saveNow: saveNow,
     takeoff: BP.takeoff,

@@ -1163,8 +1163,12 @@
   BP.snap3d = function snap3d(p, o) {
     o = o || {};
     if (typeof Shed3D === 'undefined' || !p || p.hasStruct === false || p.type === 'slab') return '';
+    // o.fit: render larger, then crop to the structure's own outline at the
+    // asked proportions, so the building fills the still whatever the box
+    // it is printed in. Without it the still is the camera's view as is.
+    var W = o.w || 1400, H = o.h || 820, over = o.fit ? 1.4 : 1;
     var host = document.createElement('div');
-    host.style.cssText = 'position:fixed;left:-20000px;top:0;width:' + (o.w || 1400) + 'px;height:' + (o.h || 820) + 'px;';
+    host.style.cssText = 'position:fixed;left:-20000px;top:0;width:' + Math.round(W * over) + 'px;height:' + Math.round(H * over) + 'px;';
     document.body.appendChild(host);
     var url = '';
     try {
@@ -1176,18 +1180,96 @@
       });
       m.shadows = false; m.scaleRef = 'none'; m.lod = false;
       m.dims = false; m.callouts = false;
+      // Footings of poles that are already standing are not part of the
+      // job, and drawn see-through over the ground they read as boxes on site.
+      if (p.dims && p.dims.colExisting) m.footings = false;
       var v = Shed3D.mount(host, m, {
-        state: { cam: o.cam || { yaw: -0.68, pitch: 0.42, zoom: 1, px: 0, py: 0 }, sel: o.sel || null },
+        state: { cam: o.cam || { yaw: -0.68, pitch: 0.42, zoom: 1, px: 0, py: 0 }, sel: o.sel || null, hidden: o.hidden || {} },
         style: 'drawing',          // same visual language as the 2D sheets
         labels: {}
       });
       if (o.sel) v.select(o.sel);
       v.update(m);
-      url = v.snapshot();
+      var b = o.fit && v.bounds ? v.bounds() : null, src = v.canvas ? v.canvas() : null;
+      if (b && src && b.x1 > b.x0 && b.y1 > b.y0) {
+        var bw = b.x1 - b.x0, bh = b.y1 - b.y0, mg = 0.06 * Math.max(bw, bh);
+        var cw = bw + 2 * mg, ch = bh + 2 * mg;
+        if (cw / ch < W / H) cw = ch * W / H; else ch = cw * H / W;
+        var sx = (b.x0 + b.x1) / 2 - cw / 2, sy = (b.y0 + b.y1) / 2 - ch / 2, k = W / cw;
+        var out = document.createElement('canvas'); out.width = W; out.height = H;
+        var c2 = out.getContext('2d');
+        c2.fillStyle = '#f4f6f4'; c2.fillRect(0, 0, W, H);      // the drawing style's paper
+        var ix0 = Math.max(0, sx), iy0 = Math.max(0, sy), ix1 = Math.min(src.width, sx + cw), iy1 = Math.min(src.height, sy + ch);
+        c2.drawImage(src, ix0, iy0, ix1 - ix0, iy1 - iy0, (ix0 - sx) * k, (iy0 - sy) * k, (ix1 - ix0) * k, (iy1 - iy0) * k);
+        url = out.toDataURL('image/png');
+      } else url = v.snapshot();
       v.destroy();
     } catch (e) { console.warn('snap3d', e); }
     host.remove();
     return url;
+  };
+
+  // ── illustrations to the quote ──
+  // The 3D view as the person framed it - camera, selection, hidden layers -
+  // drawn clean in the documents' style, and sent to the linked maintenance
+  // job as a photo of kind 'illustration'. The quote puts the first such
+  // illustration in its main picture.
+  function jpegBlob(url) {
+    return new Promise(function (res, rej) {
+      var im = new Image();
+      im.onload = function () {
+        var c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+        var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0);
+        c.toBlob(function (b) { b ? res(b) : rej(new Error('encode')); }, 'image/jpeg', 0.9);
+      };
+      im.onerror = function () { rej(new Error('decode')); };
+      im.src = url;
+    });
+  }
+  function quoteTarget(id) {
+    var p = BP.projById(id);
+    if (!p) return null;
+    if (!p.maintId || typeof Maintenance === 'undefined' || !Maintenance.addPhotoBlob) {
+      BP.toast('\u26a0\ufe0f ' + BP.tt('הפרויקט לא מקושר לפרויקט תחזוקה', 'ยังไม่เชื่อมกับงานซ่อมบำรุง', 'المشروع غير مرتبط بمشروع صيانة'));
+      return null;
+    }
+    return p;
+  }
+  BP.viewToQuote = function viewToQuote(id) {
+    var p = quoteTarget(id); if (!p) return;
+    var st = BP._v3d && BP._v3d.getState ? BP._v3d.getState() : null;
+    var el = document.getElementById('bp3d'), r = el ? el.getBoundingClientRect() : { width: 1200, height: 700 };
+    var k = 1600 / Math.max(1, r.width);
+    var url = BP.snap3d(p, { w: Math.round(r.width * k), h: Math.round(r.height * k),
+                             cam: st ? st.cam : null, sel: st ? st.sel : null, hidden: st ? st.hidden : null });
+    if (!url) { BP.toast('\u274c ' + BP.tt('לא ניתן לצלם את המבט', 'จับภาพไม่ได้', 'تعذّر التقاط المنظر')); return; }
+    BP.toast('\u23f3 ' + BP.tt('מעלה להצעת המחיר…', 'กำลังอัปโหลด…', 'جارٍ الرفع…'));
+    var cap = BP.tt('הדמיה תלת־ממדית', 'ภาพ 3 มิติ', 'تصوّر ثلاثي الأبعاد') +
+      (st && st.sel ? ' \u00b7 ' + memberLabel(st.sel).replace('\ud83d\udc46 ', '') : '');
+    jpegBlob(url).then(function (blob) {
+      return Maintenance.addPhotoBlob(p.maintId, blob, { caption: cap, kind: 'illustration' });
+    }).then(function () {
+      BP.toast('\u2705 ' + BP.tt('המבט נוסף להצעת המחיר', 'เพิ่มในใบเสนอราคาแล้ว', 'أُضيف المنظر إلى عرض السعر') + (p.maintName ? ' \u00b7 ' + p.maintName : ''));
+    }, function (e) { console.error('[viewToQuote]', e); BP.toast('\u274c ' + BP.tt('ההעלאה נכשלה', 'อัปโหลดไม่สำเร็จ', 'فشل الرفع')); });
+  };
+  BP.fileToQuote = function fileToQuote(id) {
+    var p = quoteTarget(id); if (!p) return;
+    var inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true;
+    inp.onchange = function () {
+      var files = Array.prototype.slice.call(inp.files || [], 0, 10), done = 0, i = 0;
+      if (!files.length) return;
+      BP.toast('\u23f3 ' + BP.tt('מעלה', 'กำลังอัปโหลด', 'جارٍ الرفع') + ' ' + files.length + '…');
+      (function next() {
+        if (i >= files.length) {
+          BP.toast(done ? '\u2705 ' + done + ' ' + BP.tt('איורים נוספו להצעת המחיר', 'ภาพถูกเพิ่ม', 'رسوم أُضيفت') + (p.maintName ? ' \u00b7 ' + p.maintName : '')
+                        : '\u274c ' + BP.tt('ההעלאה נכשלה', 'อัปโหลดไม่สำเร็จ', 'فشل الرفع'));
+          return;
+        }
+        Maintenance.addPhotoBlob(p.maintId, files[i++], { caption: '', kind: 'illustration' })
+          .then(function () { done++; }, function (e) { console.error('[fileToQuote]', e); }).then(next);
+      })();
+    };
+    inp.click();
   };
 
   // Mounted after paint(), because the canvas has no size until it is in the
@@ -1871,6 +1953,15 @@
           '<button class="bp-btn ghost" style="padding:6px 10px;font-size:.74rem;" ' +
             'onclick="BuildPlan.resetView()">\u21ba ' + BP.tt('איפוס', 'รีเซ็ต', 'إعادة') + '</button>' +
         '</div>' +
+        // To the linked maintenance job's quote: the view as framed here, or
+        // a picture from the device. Both land as job photos marked for the
+        // quote, where they can be captioned, untagged or deleted.
+        (p.maintId ? '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">' +
+          '<button class="bp-btn ghost" style="padding:6px 10px;font-size:.74rem;" ' +
+            'onclick="BuildPlan.viewToQuote(' + p.id + ')">\ud83d\udcf8 ' + BP.tt('צרף את המבט להצעת המחיר', 'แนบมุมมองนี้ในใบเสนอราคา', 'أرفق هذا المنظر بعرض السعر') + '</button>' +
+          '<button class="bp-btn ghost" style="padding:6px 10px;font-size:.74rem;" ' +
+            'onclick="BuildPlan.fileToQuote(' + p.id + ')">\ud83d\udcce ' + BP.tt('העלה איור להצעת המחיר', 'อัปโหลดภาพประกอบ', 'ارفع رسماً لعرض السعر') + '</button>' +
+        '</div>' : '') +
         // Tape and pins. A tap in measure mode starts a dimension, a second
         // tap ends it; a tap in pin mode drops a numbered marker with a
         // note. Both snap to member corners and are saved with the project.
