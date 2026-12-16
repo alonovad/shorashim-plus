@@ -185,11 +185,33 @@
       'stroke-linejoin="round"/>');
     // A lattice truss: its bottom chord, parallel to the roof line.
     var under = (d.rafterType === 'truss') ? d.trussDepth : 0.25;
+    // Height of the roof line (top chord) at a point across the span, in
+    // metres - the same rule the 3D model builds with, so every member
+    // below lands where it lands there.
+    var tanP = Math.tan((Number(d.pitch) || 0) * Math.PI / 180);
+    function zTop(yy) {
+      return g.mono ? d.eaves + yy * tanP : d.eaves + (d.span / 2 - Math.abs(yy - d.span / 2)) * tanP;
+    }
     if (d.rafterType === 'truss') {
       var dpx = d.trussDepth * s;
       parts.push('<polyline points="' + eL.x + ',' + (eL.y + dpx) + ' ' + apex.x + ',' + (apex.y + dpx) + ' ' +
-        eR.x + ',' + (eR.y + dpx) + '" fill="none" stroke="var(--primary,#2d6a4f)" stroke-width="2" ' +
-        'stroke-linejoin="round" opacity=".8"/>');
+        eR.x + ',' + (eR.y + dpx) + '" fill="none" stroke="var(--primary,#2d6a4f)" stroke-width="2.5" ' +
+        'stroke-linejoin="round"/>');
+      // Its web: panels on the purlin spacing, a post at both ends, Pratt
+      // diagonals mirrored at mid-span on a mono-pitch - as in the 3D.
+      (g.mono ? [[eL, apex]] : [[eL, apex], [apex, eR]]).forEach(function (sg) {
+        var a = sg[0], b = sg[1];
+        var lenM = Math.sqrt(Math.pow(b.x - a.x, 2) + Math.pow(b.y - a.y, 2)) / s;
+        var segs = Math.max(4, Math.min(16, Math.round(lenM / Math.max(0.6, d.purlinSp || 1.1))));
+        function P(t, low) { return (a.x + (b.x - a.x) * t) + ',' + (a.y + (b.y - a.y) * t + (low ? dpx : 0)); }
+        var w = ['M' + P(0, true) + ' L' + P(0, false)];
+        for (var k = 0; k < segs; k++) {
+          var t1 = k / segs, t2 = (k + 1) / segs, down = !g.mono || k < segs / 2;
+          w.push(down ? 'M' + P(t1, false) + ' L' + P(t2, true) : 'M' + P(t1, true) + ' L' + P(t2, false));
+          w.push('M' + P(t2, true) + ' L' + P(t2, false));
+        }
+        parts.push('<path d="' + w.join(' ') + '" fill="none" stroke="var(--primary,#2d6a4f)" stroke-width="1.4" opacity=".9"/>');
+      });
     }
     // columns — to the roof, or to their actual height when they stop short
     // of it (existing poles under a girder). Existing ones are drawn grey.
@@ -201,12 +223,17 @@
       '" stroke="' + colStroke + '" stroke-width="5"/>');
     // Longitudinal girder along each column line, seen end-on: its top at
     // the underside of the rafter, its depth below.
-    var gDd = BP.girderDepth(d);
+    var gDd = BP.girderDepth(d), GIR = '#1f3a5f', girL = null;
     if (gDd > 0) {
-      [[eL.x, d.eaves], [eR.x, g.mono ? g.ridgeH : d.eaves]].forEach(function (q) {
-        var gt = Y(q[1] - under), gh = gDd * s;
-        parts.push('<rect x="' + (q[0] - 7) + '" y="' + gt + '" width="14" height="' + gh +
-          '" fill="#9a7a58" opacity=".35" stroke="#9a7a58" stroke-width="1.5"/>');
+      var gsec = BP.secGeom ? BP.secGeom(d.girderProfile || d.rafterProfile) : null;
+      var gc = Math.max(6, Math.min(14, ((gsec && gsec.b) ? gsec.b / 1000 : 0.1) * s * 1.6));
+      [[0, eL.x], [d.span, eR.x]].forEach(function (q, qi) {
+        var zt = zTop(q[0]) - under, yt = Y(zt), yb = Y(zt - gDd);
+        if (qi === 0) girL = { x: q[1], y: (yt + yb) / 2 };
+        parts.push('<rect x="' + (q[1] - gc / 2) + '" y="' + yt + '" width="' + gc + '" height="' + (yb - yt) +
+          '" fill="' + GIR + '" fill-opacity=".12" stroke="' + GIR + '" stroke-width="1.2"/>');
+        parts.push('<rect x="' + (q[1] - gc / 2) + '" y="' + (yt - gc / 2) + '" width="' + gc + '" height="' + gc + '" fill="' + GIR + '"/>');
+        parts.push('<rect x="' + (q[1] - gc / 2) + '" y="' + (yb - gc / 2) + '" width="' + gc + '" height="' + gc + '" fill="' + GIR + '"/>');
       });
     }
     // A third column line, when specified, stands under the ridge on a
@@ -221,8 +248,18 @@
     // haunch diagonal at each eaves corner. It was named in the callouts
     // but never drawn, so the leader pointed at bare air — worse than no
     // callout, because it says the drawing is wrong rather than terse.
-    var hRun = 0, hRise = 0;
-    if (d.haunch) {
+    var hRun = 0, hRise = 0, kneeR = null;
+    if (d.haunch && (d.rafterType === 'truss' || d.colH > 0)) {
+      var kRun = Math.min(1.4, d.span * 0.10);
+      [[0, 1, eL.x], [d.span, -1, eR.x]].forEach(function (c) {
+        var yk = c[0] + c[1] * kRun, zk = zTop(yk) - under;
+        var top = d.colH > 0 ? d.colH : zTop(c[0]);
+        var zc = Math.max(0.5, Math.min(top, zk) - 1.4);
+        parts.push('<line x1="' + c[2] + '" y1="' + Y(zc) + '" x2="' + X(yk) + '" y2="' + Y(zk) +
+          '" stroke="var(--water,#4fc3f7)" stroke-width="2.5"/>');
+        if (c[1] < 0) kneeR = { x: (c[2] + X(yk)) / 2, y: (Y(zc) + Y(zk)) / 2 };
+      });
+    } else if (d.haunch) {
       hRun = Math.min(d.span * 0.10, 1.2) * s;     // along the rafter
       hRise = Math.min(d.eaves * 0.26, 1.0) * s;   // down the column
       var slopeL = { x: (apex.x - eL.x), y: (apex.y - eL.y) };
@@ -285,14 +322,15 @@
       // rafter: mid-slope on the right
       var rafX = eR.x + (apex.x - eR.x) * 0.5, rafY = eR.y + (apex.y - eR.y) * 0.5;
       parts.push(leader(rafX, rafY, X(d.span) + 34, Y(g.ridgeH) - 6, 'r',
-        [BP.tt('קורת גג', 'คาน', 'رافدة'), BP.dsp(d.rafterProfile) +
-          (d.rafterType === 'truss' ? ' \u00b7 ' + BP.tt('סבכה', 'โครงถัก', 'جملون') : '')]));
+        d.rafterType === 'truss'
+          ? [BP.tt('סבכה (אגד)', 'โครงถัก', 'جملون') + ' \u00b7 ' + cm(d.trussDepth), BP.dsp(d.rafterProfile)]
+          : [BP.tt('קורת גג', 'คาน', 'رافدة'), BP.dsp(d.rafterProfile)]));
 
       // haunch, when there is one — the member most often left unnamed and
       // most often the reason a corner does not fit on site. The leader
       // lands on the diagonal drawn above, at its midpoint.
       if (d.haunch) {
-        parts.push(leader(eR.x - hRun * 0.42, eR.y + hRise * 0.46,
+        parts.push(leader(kneeR ? kneeR.x : eR.x - hRun * 0.42, kneeR ? kneeR.y : eR.y + hRise * 0.46,
           X(d.span) + 34, Y(d.eaves * 0.60), 'r',
           [BP.tt('חיזוק פינה', 'ฮันช์', 'تقوية الركن'), BP.dsp(d.haunchProfile || d.rafterProfile)]));
       }
@@ -301,7 +339,12 @@
       // leaders down one margin overlap each other; split across the two
       // and each has room for its shelf.
       parts.push(leader(eL.x, Y(d.eaves * 0.48), x0 - 34, Y(d.eaves * 0.74), 'l',
-        [BP.tt('עמוד', 'เสา', 'عمود'), BP.dsp(d.colProfile)]));
+        [BP.tt('עמוד', 'เสา', 'عمود') + (d.colExisting ? ' (' + BP.tt('קיים', 'เดิม', 'قائم') + ')' : ''), BP.dsp(d.colProfile)]));
+      if (girL) {
+        parts.push(leader(girL.x, girL.y, x0 - 34, Y(g.ridgeH) + 34, 'l',
+          [BP.tt('קורת אורך מסבכית', 'คานโครงถักตามยาว', 'عارضة شبكية طولية'),
+           BP.dsp(d.girderProfile || d.rafterProfile) + ' \u00b7 ' + cm(gDd)]));
+      }
 
       if (d.wallMode !== 'open' && g.girtRows > 0) {
         parts.push(leader(eL.x + 10, Y(d.eaves / (g.girtRows + 1)), x0 - 34, Y(d.eaves * 0.20), 'l',
@@ -319,8 +362,15 @@
 
       // height chain: eaves, then the rise to the ridge, then the overall
       var cx = X(d.span) + 118;
-      parts.push(dimChainV(cx, y0, [Y(d.eaves), Y(g.ridgeH)],
-        [cm(d.eaves), cm(g.ridgeH - d.eaves)], cm(g.ridgeH)));
+      var zHi = zTop(g.mono ? d.span : d.span / 2);                 // roof line at its highest
+      if (d.colH > 0 && d.colH < zHi - under - 0.01) {
+        // pole / what stands on it / the truss: 700 + 100 + 100, not 800 + 100
+        parts.push(dimChainV(cx, y0, [Y(d.colH), Y(zHi - under), Y(zHi)],
+          [cm(d.colH), cm(zHi - under - d.colH), cm(under)], cm(zHi)));
+      } else {
+        parts.push(dimChainV(cx, y0, [Y(d.eaves), Y(g.ridgeH)],
+          [cm(d.eaves), cm(g.ridgeH - d.eaves)], cm(g.ridgeH)));
+      }
     }
     var capX = g.mono ? X(d.span * 0.72) : apex.x;
     parts.push('<text x="' + capX + '" y="' + (apex.y - 12) + '" fill="var(--text,#ddd)" ' +
