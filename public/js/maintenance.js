@@ -10,13 +10,13 @@ var Maintenance = (function() {
   // Shorashim Plus: the app's own triangle mark with its three cuts, and the
   // name beside it - the same mark as the app header, as an image a quote can carry.
   window.SHORASHIM_LOGO = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100" viewBox="0 0 300 100" style="direction:ltr">' +
+    '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="100" viewBox="0 0 400 100" style="direction:ltr">' +
     '<defs><linearGradient id="a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#12401f"/><stop offset=".3" stop-color="#2c6e2a"/><stop offset="1" stop-color="#b5dc55"/></linearGradient>' +
     '<linearGradient id="b" x1=".22" y1="0" x2=".9" y2="1"><stop offset="0" stop-color="#1d5a2c"/><stop offset=".5" stop-color="#5e9c35"/><stop offset="1" stop-color="#cfe97a"/></linearGradient></defs>' +
-    '<g transform="translate(182 0)"><path fill="url(#a)" d="M56 6 L117.4 94 L30.9 94 L68.3 34.6 L27.7 94 L21.2 94 L63.7 26.5 L18 94 L11 94 L57.7 19.9 L7.8 94 L0.6 94 Z"/>' +
+    '<g transform="translate(282 0)"><path fill="url(#a)" d="M56 6 L117.4 94 L30.9 94 L68.3 34.6 L27.7 94 L21.2 94 L63.7 26.5 L18 94 L11 94 L57.7 19.9 L7.8 94 L0.6 94 Z"/>' +
     '<path fill="url(#b)" d="M72 28.8 L117.4 94 L30.9 94 Z"/></g>' +
-    '<text x="172" y="60" text-anchor="end" font-family="Segoe UI,Arial,sans-serif" font-size="40" font-weight="800" fill="#1d5a2c">שורשים פלוס</text>' +
-    '<text x="172" y="88" text-anchor="end" font-family="Segoe UI,Arial,sans-serif" font-size="17" letter-spacing="3" fill="#5e9c35">ROOTS PLUS</text></svg>');
+    '<text x="268" y="58" text-anchor="end" font-family="Segoe UI,Arial,sans-serif" font-size="36" font-weight="800" fill="#1d5a2c">שורשים פלוס</text>' +
+    '<text x="268" y="86" text-anchor="end" font-family="Segoe UI,Arial,sans-serif" font-size="16" letter-spacing="3" fill="#5e9c35">ROOTS PLUS</text></svg>');
   // Which company a job's quote goes out under. Unset is OGEN, as before.
   function quoteBrand(p) {
     return (p && p.brand === 'shorashim')
@@ -2366,16 +2366,48 @@ var Maintenance = (function() {
       '<div style="break-after:page;page-break-after:always;"></div>';
   }
 
+  // Before the quote is made: the company it goes out under, the key points
+  // (the opening on a job without a build plan) and notes for its foot -
+  // prefilled from the job and saved back to it, so the next quote starts
+  // from them. Someone who may not edit the job still gets what they typed.
   function _quotePDF(pid) {
-    loadProjects().then(function(projects) {
-      var p = projects.find(function(x) { return x.id === pid; }); if (!p) return;
-      // A job built from a build plan gets its scope paragraph and 3D views
-      // from that plan, at the moment the quote is made.
-      var extra = (p.buildProjectId && typeof BuildPlan !== 'undefined' && BuildPlan.quoteScope)
-        ? (showToast(tt('⏳ מכין הצעת מחיר…','⏳ กำลังเตรียม…','⏳ جارٍ التحضير…')), BuildPlan.quoteScope(p.buildProjectId, { images: true }).catch(function () { return null; }))
-        : Promise.resolve(null);
-      return extra.then(function (x) { quoteDoc(p, x); });
+    loadProjects().then(function (projects) {
+      var p = projects.find(function (x) { return x.id === pid; }); if (!p) return;
+      var plan = !!p.buildProjectId, mc = document.getElementById('modalContainer');
+      mc.innerHTML = '<div class="modal-overlay"><div class="modal" style="max-width:540px;">' +
+        '<h2>📄 ' + tt('הצעת מחיר','ใบเสนอราคา','عرض سعر') + ' — ' + esc(p.name) + '</h2>' +
+        '<label style="' + lblS + '">' + tt('יוצאת בשם','ในนาม','باسم') + '</label>' +
+        '<select id="mqBrand" style="' + inputS + 'margin-bottom:10px;">' +
+          '<option value="ogen"' + (p.brand !== 'shorashim' ? ' selected' : '') + '>⚓ ' + tt('עוגן','โอเกน','عوغن') + ' (OGEN)</option>' +
+          '<option value="shorashim"' + (p.brand === 'shorashim' ? ' selected' : '') + '>🌿 ' + tt('שורשים פלוס','ชอราชิม พลัส','شوراشيم بلس') + '</option></select>' +
+        '<label style="' + lblS + '">📌 ' + (plan ? tt('דגשים - מודפסים מתחת לתיאור העבודה','ข้อสำคัญ - ใต้รายละเอียดงาน','ملاحظات بارزة - تحت وصف العمل')
+                                                  : tt('פתיח - מודפס בראש ההצעה','คำนำ - ด้านบน','مقدمة - في أعلى العرض')) + '</label>' +
+        '<textarea id="mqIntro" rows="3" style="' + inputS + 'resize:vertical;margin-bottom:10px;">' + esc(p.quoteIntro || '') + '</textarea>' +
+        '<label style="' + lblS + '">📝 ' + tt('הערות בתחתית ההצעה','หมายเหตุท้ายใบเสนอราคา','ملاحظات في أسفل العرض') + '</label>' +
+        '<textarea id="mqNotes" rows="4" style="' + inputS + 'resize:vertical;" placeholder="' + esc(tt('למשל: לוח זמנים, תנאי תשלום, מה לא כלול בהצעה','เช่น กำหนดเวลา เงื่อนไขการชำระ สิ่งที่ไม่รวม','مثلاً: الجدول الزمني، شروط الدفع، ما ليس مشمولاً')) + '">' + esc(p.quoteNotes || '') + '</textarea>' +
+        '<div class="modal-buttons" style="margin-top:14px;"><button class="btn btn-primary" id="mqGo">📄 ' + tt('הפק הצעת מחיר','สร้างใบเสนอราคา','إنشاء عرض السعر') + '</button>' +
+        '<button class="btn btn-secondary" onclick="Maintenance.showDetail(' + pid + ')">' + tt('ביטול','ยกเลิก','إلغاء') + '</button></div></div></div>';
+      document.getElementById('mqGo').onclick = function () {
+        var v = { brand: document.getElementById('mqBrand').value === 'shorashim' ? 'shorashim' : 'ogen',
+                  quoteIntro: document.getElementById('mqIntro').value.trim(),
+                  quoteNotes: document.getElementById('mqNotes').value.trim() };
+        loadProjects().then(function (ps) {
+          var q = ps.find(function (x) { return x.id === pid; }); if (!q) return;
+          var changed = (q.brand || 'ogen') !== v.brand || (q.quoteIntro || '') !== v.quoteIntro || (q.quoteNotes || '') !== v.quoteNotes;
+          if (changed && _ownP(q)) { q.brand = v.brand; q.quoteIntro = v.quoteIntro; q.quoteNotes = v.quoteNotes; q.updated = Date.now(); saveProjects(ps); }
+          showDetail(pid);
+          _quoteMake(changed ? Object.assign({}, q, v) : q);
+        });
+      };
     });
+  }
+  function _quoteMake(p) {
+    // A job built from a build plan gets its scope paragraph and 3D views
+    // from that plan, at the moment the quote is made.
+    var extra = (p.buildProjectId && typeof BuildPlan !== 'undefined' && BuildPlan.quoteScope)
+      ? (showToast(tt('⏳ מכין הצעת מחיר…','⏳ กำลังเตรียม…','⏳ جارٍ التحضير…')), BuildPlan.quoteScope(p.buildProjectId, { images: true }).catch(function () { return null; }))
+      : Promise.resolve(null);
+    return extra.then(function (x) { quoteDoc(p, x); });
   }
   function quoteDoc(p, x) {
     {
@@ -2447,7 +2479,7 @@ var Maintenance = (function() {
           '<th>' + L.total + '</th></tr></thead><tbody>' + rows +
           '</tbody><tfoot><tr><td colspan="' + (cols - 1) + '">' + footLabel + '</td><td>₪' + fmt(footVal) + '</td></tr></tfoot></table>';
       }
-      var html = '<!DOCTYPE html><html dir="' + dirA + '" lang="' + lang + '"><head><meta charset="utf-8"><title>' + L.title + ' — ' + p.name + '</title><style>' + pdfCss + 'body{--accent:#1c8c7a;--accent-strong:#0d4f4a;--accent-soft:#e6f4f0}</style></head><body>' +
+      var html = '<!DOCTYPE html><html dir="' + dirA + '" lang="' + lang + '"><head><meta charset="utf-8"><title>' + L.title + ' — ' + p.name + '</title><style>' + pdfCss + 'body{--accent:#1c8c7a;--accent-strong:#0d4f4a;--accent-soft:#e6f4f0}.brandmark{opacity:1;height:58px;top:20px;left:26px}</style></head><body>' +
         '<div class="header"><img src="' + quoteBrand(p).logo + '" alt="' + quoteBrand(p).alt + '" class="brandmark"><h1>🔧 ' + L.title + '</h1><div class="meta">' + p.name + (p.client ? ' · ' + L.forCust + ': ' + p.client : '') + ' · ' + today + '</div></div><div class="content">' +
         (function () {
           // A job from a build plan: the scope written from the plan, then the
@@ -2471,6 +2503,8 @@ var Maintenance = (function() {
           '<div class="sr"><span>' + L.beforeVat + '</span><span>₪' + fmt(tot.beforeVat) + '</span></div>' +
           (p.includeVat ? '<div class="sr"><span>' + L.vat + '</span><span>₪' + fmt(tot.vat) + '</span></div>' : '') +
           '<div class="sr st"><span>' + L.grandTot + '</span><span>₪' + fmt(tot.total) + '</span></div></div>' +
+        (p.quoteNotes ? '<div class="section">📝 ' + tt('הערות','หมายเหตุ','ملاحظات') + '</div>' +
+          '<div style="background:#f7fbfd;border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:.88rem;line-height:1.7;white-space:pre-line;color:#28444f;break-inside:avoid;">' + esc(p.quoteNotes) + '</div>' : '') +
         '<div style="font-size:.82rem;color:var(--text-muted, #666);margin-top:16px;"><strong>' + L.terms + ':</strong> ' + L.validity + '</div>' +
         '</div><div class="footer"><span style="color:#2d6a4f;font-weight:700;">' + quoteBrand(p).mark + ' ' + L.brand + '</span> · ' + L.title + ' · ' + today + '</div></body></html>';
       _downloadPDF(html, 'quote-' + p.name.replace(/\s+/g, '-') + '-' + new Date().toISOString().slice(0,10) + '.pdf');
