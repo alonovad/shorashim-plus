@@ -2366,40 +2366,81 @@ var Maintenance = (function() {
       '<div style="break-after:page;page-break-after:always;"></div>';
   }
 
-  // Before the quote is made: the company it goes out under, the key points
-  // (the opening on a job without a build plan) and notes for its foot -
-  // prefilled from the job and saved back to it, so the next quote starts
-  // from them. Someone who may not edit the job still gets what they typed.
+  // Before the quote is made: the company it goes out under, the work
+  // description, the key points (the opening on a job without a build plan)
+  // and notes for its foot - prefilled from the job and saved back to it, so
+  // the next quote starts from them. Someone who may not edit the job still
+  // gets what they typed.
+  // The work description of a job from a build plan is written from the
+  // plan. Edited here it becomes the job's own text (p.quoteScope) and no
+  // longer follows the plan; ↺ brings the plan's wording back.
+  var _autoScope = '';
   function _quotePDF(pid) {
     loadProjects().then(function (projects) {
       var p = projects.find(function (x) { return x.id === pid; }); if (!p) return;
-      var plan = !!p.buildProjectId, mc = document.getElementById('modalContainer');
-      mc.innerHTML = '<div class="modal-overlay"><div class="modal" style="max-width:540px;">' +
-        '<h2>📄 ' + tt('הצעת מחיר','ใบเสนอราคา','عرض سعر') + ' — ' + esc(p.name) + '</h2>' +
-        '<label style="' + lblS + '">' + tt('יוצאת בשם','ในนาม','باسم') + '</label>' +
-        '<select id="mqBrand" style="' + inputS + 'margin-bottom:10px;">' +
-          '<option value="ogen"' + (p.brand !== 'shorashim' ? ' selected' : '') + '>⚓ ' + tt('עוגן','โอเกน','عوغن') + ' (OGEN)</option>' +
-          '<option value="shorashim"' + (p.brand === 'shorashim' ? ' selected' : '') + '>🌿 ' + tt('שורשים פלוס','ชอราชิม พลัส','شوراشيم بلس') + '</option></select>' +
-        '<label style="' + lblS + '">📌 ' + (plan ? tt('דגשים - מודפסים מתחת לתיאור העבודה','ข้อสำคัญ - ใต้รายละเอียดงาน','ملاحظات بارزة - تحت وصف العمل')
-                                                  : tt('פתיח - מודפס בראש ההצעה','คำนำ - ด้านบน','مقدمة - في أعلى العرض')) + '</label>' +
-        '<textarea id="mqIntro" rows="3" style="' + inputS + 'resize:vertical;margin-bottom:10px;">' + esc(p.quoteIntro || '') + '</textarea>' +
-        '<label style="' + lblS + '">📝 ' + tt('הערות בתחתית ההצעה','หมายเหตุท้ายใบเสนอราคา','ملاحظات في أسفل العرض') + '</label>' +
-        '<textarea id="mqNotes" rows="4" style="' + inputS + 'resize:vertical;" placeholder="' + esc(tt('למשל: לוח זמנים, תנאי תשלום, מה לא כלול בהצעה','เช่น กำหนดเวลา เงื่อนไขการชำระ สิ่งที่ไม่รวม','مثلاً: الجدول الزمني، شروط الدفع، ما ليس مشمولاً')) + '">' + esc(p.quoteNotes || '') + '</textarea>' +
-        '<div class="modal-buttons" style="margin-top:14px;"><button class="btn btn-primary" id="mqGo">📄 ' + tt('הפק הצעת מחיר','สร้างใบเสนอราคา','إنشاء عرض السعر') + '</button>' +
-        '<button class="btn btn-secondary" onclick="Maintenance.showDetail(' + pid + ')">' + tt('ביטול','ยกเลิก','إلغاء') + '</button></div></div></div>';
-      document.getElementById('mqGo').onclick = function () {
-        var v = { brand: document.getElementById('mqBrand').value === 'shorashim' ? 'shorashim' : 'ogen',
-                  quoteIntro: document.getElementById('mqIntro').value.trim(),
-                  quoteNotes: document.getElementById('mqNotes').value.trim() };
-        loadProjects().then(function (ps) {
-          var q = ps.find(function (x) { return x.id === pid; }); if (!q) return;
-          var changed = (q.brand || 'ogen') !== v.brand || (q.quoteIntro || '') !== v.quoteIntro || (q.quoteNotes || '') !== v.quoteNotes;
-          if (changed && _ownP(q)) { q.brand = v.brand; q.quoteIntro = v.quoteIntro; q.quoteNotes = v.quoteNotes; q.updated = Date.now(); saveProjects(ps); }
-          showDetail(pid);
-          _quoteMake(changed ? Object.assign({}, q, v) : q);
-        });
-      };
+      var fromPlan = (p.buildProjectId && typeof BuildPlan !== 'undefined' && BuildPlan.quoteScope)
+        ? BuildPlan.quoteScope(p.buildProjectId).then(function (x) { return (x && x.text) || ''; }).catch(function () { return ''; })
+        : Promise.resolve(null);
+      fromPlan.then(function (auto) { quoteDialog(p, auto); });
     });
+  }
+  function _quoteScopeReset() {
+    var el = document.getElementById('mqScope'); if (el) el.value = _autoScope;
+    var r = document.getElementById('mqScopeOwn'); if (r) r.style.display = 'none';
+  }
+  function quoteDialog(p, auto) {
+    var pid = p.id, plan = auto !== null, mc = document.getElementById('modalContainer');
+    _autoScope = auto || '';
+    var own = plan && !!p.quoteScope;
+    mc.innerHTML = '<div class="modal-overlay"><div class="modal" style="max-width:600px;max-height:92vh;overflow-y:auto;">' +
+      '<h2>📄 ' + tt('הצעת מחיר','ใบเสนอราคา','عرض سعر') + ' — ' + esc(p.name) + '</h2>' +
+      '<label style="' + lblS + '">' + tt('יוצאת בשם','ในนาม','باسم') + '</label>' +
+      '<select id="mqBrand" style="' + inputS + 'margin-bottom:10px;">' +
+        '<option value="ogen"' + (p.brand !== 'shorashim' ? ' selected' : '') + '>⚓ ' + tt('עוגן','โอเกน','عوغن') + ' (OGEN)</option>' +
+        '<option value="shorashim"' + (p.brand === 'shorashim' ? ' selected' : '') + '>🌿 ' + tt('שורשים פלוס','ชอราชิม พลัส','شوراشيم بلس') + '</option></select>' +
+      (plan
+        ? '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;">' +
+            '<label style="' + lblS + '">📋 ' + tt('תיאור העבודה','รายละเอียดงาน','وصف العمل') + '</label>' +
+            '<span id="mqScopeOwn" style="font-size:.72rem;' + (own ? '' : 'display:none;') + '">' +
+              '<span style="color:#b06a00;">' + tt('נוסח שלך','ข้อความของคุณ','نصّك') + '</span> · ' +
+              '<a href="#" onclick="Maintenance._quoteScopeReset();return false;" style="color:var(--primary,#2d6a4f);">↺ ' + tt('החזר מהתוכנית','กลับไปใช้จากแผน','استعادة من الخطة') + '</a></span></div>' +
+          '<textarea id="mqScope" rows="7" style="' + inputS + 'resize:vertical;margin-bottom:4px;font-size:.86rem;line-height:1.5;">' + esc(own ? p.quoteScope : _autoScope) + '</textarea>' +
+          '<div style="font-size:.72rem;color:var(--text-muted,#888);margin-bottom:10px;">' + tt('נכתב מתוכנית הבנייה. מה שתשנה כאן יישמר בעבודה ויחליף את הנוסח האוטומטי.','เขียนจากแผนก่อสร้าง การแก้ไขจะถูกบันทึกแทนข้อความอัตโนมัติ','مكتوب من خطة البناء. ما تغيّره هنا يُحفظ ويحلّ محل النص التلقائي.') + '</div>'
+        : '') +
+      '<label style="' + lblS + '">📌 ' + (plan ? tt('דגשים - מודפסים מתחת לתיאור העבודה','ข้อสำคัญ - ใต้รายละเอียดงาน','ملاحظات بارزة - تحت وصف العمل')
+                                                : tt('פתיח - מודפס בראש ההצעה','คำนำ - ด้านบน','مقدمة - في أعلى العرض')) + '</label>' +
+      '<textarea id="mqIntro" rows="3" style="' + inputS + 'resize:vertical;margin-bottom:10px;">' + esc(p.quoteIntro || '') + '</textarea>' +
+      '<label style="' + lblS + '">📝 ' + tt('הערות בתחתית ההצעה','หมายเหตุท้ายใบเสนอราคา','ملاحظات في أسفل العرض') + '</label>' +
+      '<textarea id="mqNotes" rows="4" style="' + inputS + 'resize:vertical;" placeholder="' + esc(tt('למשל: לוח זמנים, תנאי תשלום, מה לא כלול בהצעה','เช่น กำหนดเวลา เงื่อนไขการชำระ สิ่งที่ไม่รวม','مثلاً: الجدول الزمني، شروط الدفع، ما ليس مشمولاً')) + '">' + esc(p.quoteNotes || '') + '</textarea>' +
+      '<div class="modal-buttons" style="margin-top:14px;"><button class="btn btn-primary" id="mqGo">📄 ' + tt('הפק הצעת מחיר','สร้างใบเสนอราคา','إنشاء عرض السعر') + '</button>' +
+      '<button class="btn btn-secondary" onclick="Maintenance.showDetail(' + pid + ')">' + tt('ביטול','ยกเลิก','إلغاء') + '</button></div></div></div>';
+    var sc = document.getElementById('mqScope');
+    if (sc) sc.oninput = function () {
+      var r = document.getElementById('mqScopeOwn');
+      if (r) r.style.display = sc.value.trim() !== _autoScope.trim() ? '' : 'none';
+    };
+    document.getElementById('mqGo').onclick = function () {
+      var v = { brand: document.getElementById('mqBrand').value === 'shorashim' ? 'shorashim' : 'ogen',
+                quoteIntro: document.getElementById('mqIntro').value.trim(),
+                quoteNotes: document.getElementById('mqNotes').value.trim() };
+      if (plan) {
+        // The plan's own wording, or nothing, keeps following the plan.
+        var sv = document.getElementById('mqScope').value.trim();
+        v.quoteScope = (sv && sv !== _autoScope.trim()) ? sv : '';
+      }
+      loadProjects().then(function (ps) {
+        var q = ps.find(function (x) { return x.id === pid; }); if (!q) return;
+        var changed = (q.brand || 'ogen') !== v.brand || (q.quoteIntro || '') !== v.quoteIntro || (q.quoteNotes || '') !== v.quoteNotes ||
+                      (plan && (q.quoteScope || '') !== v.quoteScope);
+        if (changed && _ownP(q)) {
+          q.brand = v.brand; q.quoteIntro = v.quoteIntro; q.quoteNotes = v.quoteNotes;
+          if (plan) { if (v.quoteScope) q.quoteScope = v.quoteScope; else delete q.quoteScope; }
+          q.updated = Date.now(); saveProjects(ps);
+        }
+        showDetail(pid);
+        _quoteMake(changed ? Object.assign({}, q, v) : q);
+      });
+    };
   }
   function _quoteMake(p) {
     // A job built from a build plan gets its scope paragraph and 3D views
@@ -2485,7 +2526,7 @@ var Maintenance = (function() {
           // A job from a build plan: the scope written from the plan, then the
           // intro the user typed as key points. Any other job: the intro, or
           // the description when there is no intro.
-          var scope = x && x.text, txt = scope || p.quoteIntro || p.description || '', notes = scope ? (p.quoteIntro || '') : '';
+          var scope = (p.buildProjectId && p.quoteScope) || (x && x.text), txt = scope || p.quoteIntro || p.description || '', notes = scope ? (p.quoteIntro || '') : '';
           var box = 'border-radius:10px;padding:12px 14px;margin-bottom:12px;font-size:.9rem;line-height:1.75;white-space:pre-line;color:#28444f;';
           return (txt ? '<div class="section">📋 ' + tt('תיאור העבודה','รายละเอียดงาน','وصف العمل') + '</div>' +
             '<div style="background:var(--accent-soft);border-inline-start:4px solid var(--accent);' + box + '">' + esc(txt) + '</div>' : '') +
@@ -2789,6 +2830,7 @@ var Maintenance = (function() {
     showDashboard: showDashboard, _filterList: _filterList,
     _saveProject: _saveProject,
     _photoAdd: _photoAdd, _photoEdit: _photoEdit, _photoDel: _photoDel, _photoView: _photoView, addPhotoBlob: addPhotoBlob,
+    _quoteScopeReset: _quoteScopeReset,
     _addMat: _addMat, _saveMat: _saveMat, _editMat: _editMat, _delMat: _delMat,
     _addLab: _addLab, _saveLab: _saveLab, _editLab: _editLab, _delLab: _delLab,
     _addShip: _addShip, _saveShip: _saveShip, _delShip: _delShip, _delProj: _delProj,
